@@ -1,0 +1,29 @@
+# chime
+
+A standalone notification daemon and centre for GTK4 desktops.
+
+Chime owns `org.freedesktop.Notifications`: it receives notification requests,
+stores history, groups it by application, draws transient toasts and opens a
+centre when asked.  It is a program, not a library.  There is no compile-time
+dependency on a shell or a bar.
+
+## Build and run
+
+```sh
+cargo build --release
+target/release/chime
+```
+
+`chime --show` opens the centre; `chime --toggle` toggles it.  `--style-css
+FILE` appends a stylesheet to the generated one.
+
+## Packaging
+
+```sh
+nix-build -E 'with import <nixpkgs> {}; callPackage ./default.nix {}'
+guix time-machine --channels=channels.scm -- build -f guix.scm
+```
+
+## Licence
+
+MIT.

@@ -1,0 +1,23 @@
+[package]
+name = "chime"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+license = "MIT"
+description = "A standalone notification daemon and centre for GTK4 desktops"
+publish = false
+
+[lib]
+name = "chime"
+path = "src/lib.rs"
+
+[[bin]]
+name = "chime"
+path = "src/main.rs"
+
+[dependencies]
+gtk4 = { version = "0.11.5", features = ["v4_18"] }
+gtk4-layer-shell = "0.8.1"
+
+[build-dependencies]
+pkg-config = "0.3"
