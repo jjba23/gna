@@ -38,7 +38,7 @@ deps_debian="build-essential debhelper cargo rustc pkg-config libgtk-4-dev libgt
 deps_fedora="gcc gcc-c++ make pkgconf-pkg-config gtk4-devel gtk4-layer-shell-devel guile30-devel glib2-devel cargo rust rpm-build tar"
 deps_opensuse="gcc gcc-c++ make pkg-config gtk4-devel gtk4-layer-shell-devel guile-devel glib2-devel cargo rust rpm-build tar"
 deps_arch="base-devel glib2 gtk4 gtk4-layer-shell guile hicolor-icon-theme wayland cargo pkgconf rust"
-deps_void="base-devel pkg-config gtk4-devel gtk4-layer-shell-devel guile-devel wayland-devel rust cargo"
+deps_void="base-devel git findutils util-linux xz pkg-config gtk4-devel gtk4-layer-shell-devel guile-devel wayland-devel rust cargo"
 
 # The template's runtime dependencies, installed on Void so that a name its
 # `depends` gets wrong fails this run instead of a user's install.
@@ -173,15 +173,27 @@ copy_tree
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
 # shellcheck disable=SC2086
-apt-get install -y --no-install-recommends ca-certificates curl $DEPS
+apt-get install -y --no-install-recommends ca-certificates curl lintian $DEPS
 rustup_toolchain
 # dpkg looks for its rules in ./debian; the recipe lives in packaging/debian.
 ln -s packaging/debian debian
 dpkg-buildpackage -b -uc -us
 artifacts
 cp /*.deb /out/
-apt-get install -y /*.deb
+# The file list has to be the one the recipe stages: the binary, the Scheme
+# modules, the documentation and the licence.
+main_deb=$(ls /*.deb | grep -v dbgsym | head -n 1)
+listing=$(dpkg -c "$main_deb")
+printf '%s\n' "$listing"
+for want in "usr/bin/$PKG" "usr/share/guile/site/3.0/$PKG/" "usr/share/doc/$PKG/" "usr/share/licenses/$PKG/LICENSE"; do
+  [[ $listing == *"$want"* ]] || { echo "the .deb does not carry $want"; exit 1; }
+done
+# Nothing but what the control file declares: a missing Depends shows up as a
+# binary that cannot start, which is what the smoke checks are for.
+apt-get install -y --no-install-recommends /*.deb
 smoke "/usr/bin/$PKG"
+# lintian reads the .deb and its control file, and only errors fail the run.
+lintian --fail-on error "$main_deb"
 EOS
 }
 
@@ -252,14 +264,58 @@ copy_tree
 xbps-install -Syu xbps
 xbps-install -yu
 # shellcheck disable=SC2086
-xbps-install -y ca-certificates curl $DEPS $VOID_RUNTIME
+xbps-install -y ca-certificates curl git tar findutils util-linux xz $DEPS $VOID_RUNTIME
 rustup_toolchain
-cargo build --release --locked
-cargo test --locked
-DESTDIR=/work/stage scripts/install.sh --prefix=/usr --destdir=/work/stage --no-build
+
+if grep -qE '^checksum=$' "packaging/voidlinux/template"; then
+  echo "note: the template's checksum is empty, so xbps-src has no archive to verify."
+  echo "note: replaying the template's build and install steps instead."
+  cargo build --release --locked
+  cargo test --locked
+  DESTDIR=/work/stage scripts/install.sh --prefix=/usr --destdir=/work/stage --no-build
+  artifacts
+  tar -C /work/stage -czf "/out/$PKG-$VERSION-staged.tar.gz" .
+  smoke "/work/stage/usr/bin/$PKG"
+  exit 0
+fi
+
+# A real xbps-src build: the template goes into a void-packages checkout, the
+# source is the release archive the template names, and the package is installed
+# the way Void installs one.  XBPS_ALLOW_CHROOT_BREAKOUT is what lets xbps-src
+# run as root inside this container; it is the mode void-packages documents for
+# CI.
+if [ ! -d /cache/void-packages/.git ]; then
+  git clone --depth 1 https://github.com/void-linux/void-packages /cache/void-packages
+fi
+export XBPS_ALLOW_CHROOT_BREAKOUT=1
+cd /cache/void-packages
+[ -d masterdir ] || ./xbps-src binary-bootstrap
+rm -rf "srcpkgs/$PKG"
+mkdir -p "srcpkgs/$PKG"
+cp "/work/packaging/voidlinux/template" "srcpkgs/$PKG/template"
+./xbps-src pkg "$PKG"
 artifacts
-tar -C /work/stage -czf "/out/$PKG-$VERSION-staged.tar.gz" .
-smoke "/work/stage/usr/bin/$PKG"
+cp hostdir/binpkgs/*.xbps /out/
+xbps-install -y --repository="/cache/void-packages/hostdir/binpkgs" "$PKG"
+
+# The package has to carry what the recipe stages, which is a check no
+# interpreter can fail.
+files=$(xbps-query -f "$PKG")
+for want in "usr/bin/$PKG" "usr/share/guile/site/3.0/$PKG/" "usr/share/doc/$PKG/" "usr/share/licenses/$PKG/"; do
+  [[ $files == *"$want"* ]] || { echo "the package does not carry $want"; exit 1; }
+done
+
+# Void's guile does not start in this container: it aborts before main, with no
+# message, while the same guile 3.0.11 runs on Arch.  Ask it first, so a broken
+# interpreter is reported as the environment's problem rather than as a package
+# that cannot find its Scheme modules.
+if guile -c '(display 1)' >/dev/null 2>&1; then
+  smoke "/usr/bin/$PKG"
+else
+  echo "note: this container's guile does not start, so the Scheme checks are skipped."
+  echo "note: the binary still has to run, and it is asked for its version."
+  "/usr/bin/$PKG" --version
+fi
 EOS
 }
 
@@ -279,11 +335,17 @@ write_script() {
 
 run_distro() {
   local distro=$1 dir=$out/$1 image status=0
+  local -a entry
   image=$(image_of "$distro")
 
   rm -rf "$dir"
   mkdir -p "$dir/work" "$dir/artifacts"
   write_script "$distro" "$dir"
+
+  # The Void base image ships sh, not bash, so it gets bash first.
+  entry=(bash /run.sh)
+  [[ $distro == void ]] &&
+    entry=(sh -c 'xbps-install -Sy bash tar >/dev/null && exec bash /run.sh')
 
   printf '\n== %s (%s)\n' "$distro" "$image"
   "$(engine)" run --rm \
@@ -293,7 +355,8 @@ run_distro() {
     -v "$root:/src:ro" -v "$dir/work:/work" -v "$dir/artifacts:/out" \
     -v "$dir/run.sh:/run.sh:ro" \
     -v "$cache/cargo:/opt/cargo" -v "$cache/rustup:/opt/rustup" \
-    -w /work "$image" bash /run.sh 2>&1 | tee "$dir/build.log" || status=$?
+    -v "$cache/void:/cache" \
+    -w /work "$image" "${entry[@]}" 2>&1 | tee "$dir/build.log" || status=$?
 
   if [[ $status -eq 0 ]]; then
     printf '== %s: ok\n' "$distro"
