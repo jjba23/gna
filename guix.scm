@@ -1,4 +1,4 @@
-;; chime -- a notification daemon for the desktop
+;; gna -- a notification daemon for the desktop
 ;;
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -17,10 +17,10 @@
 (define %source-dir
   (dirname (current-filename)))
 
-(define-public chime
+(define-public gna
   (package
-    (name "chime")
-    (version "0.2.0")
+    (name "gna")
+    (version "0.3.0")
     (source
      (local-file %source-dir
                  #:recursive? #t
@@ -41,30 +41,32 @@
          (replace 'install
            (lambda* (#:key outputs #:allow-other-keys)
              (let ((out (assoc-ref outputs "out")))
-               (install-file "target/release/chime"
+               (install-file "target/release/gna"
                              (string-append out "/bin"))
                ;; The settings language, where `scheme_paths` looks for it.
-               (copy-recursively "scheme/chime"
+               (copy-recursively "scheme/gna"
                                  (string-append out
-                                                "/share/guile/site/3.0/chime"))
+                                                "/share/guile/site/3.0/gna"))
                (install-file "README.org"
-                             (string-append out "/share/doc/chime"))
+                             (string-append out "/share/doc/gna"))
                (install-file "NEWS.org"
-                             (string-append out "/share/doc/chime"))
+                             (string-append out "/share/doc/gna"))
+               (install-file "assets/gna.svg"
+                             (string-append out "/share/doc/gna/assets"))
                (install-file "LICENSE"
-                             (string-append out "/share/licenses/chime"))))))))
+                             (string-append out "/share/licenses/gna"))))))))
     (native-inputs (list pkg-config))
     (inputs
      (append
       (cargo-inputs-from-lockfile "Cargo.lock")
       (list gtk gtk4-layer-shell wayland guile-3.0)))
-    (home-page "https://github.com/jjba23/chime")
-    (synopsis "Standalone notification daemon and centre")
+    (home-page "https://github.com/jjba23/gna")
+    (synopsis "Standalone notification daemon and centre for GTK4 desktops")
     (description
-     "Chime owns the desktop notification service, stores history, groups it
+     "Gná owns the desktop notification service, stores history, groups it
 by application, draws transient toasts and opens a notification centre.  It is
 a program with no dependency on a shell or a bar: it reads its own Scheme
 settings with libguile.")
     (license license:expat)))
 
-chime
+gna

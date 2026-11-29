@@ -1,14 +1,14 @@
-// chime -- a notification daemon for the desktop
+// gna -- a notification daemon for the desktop
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! Chime's own settings: a Scheme file read by this program.
+//! Gná's own settings: a Scheme file read by this program.
 //!
 //! A daemon that a shell starts can be handed flags; a daemon that the session
 //! starts reads its own Scheme.  This module is that second path, and it needs
-//! no other program: libguile evaluates `$XDG_CONFIG_HOME/chime/settings.scm`
-//! (or `--config PATH`), `(chime config)` builds the alist, and this module
+//! no other program: libguile evaluates `$XDG_CONFIG_HOME/gna/settings.scm`
+//! (or `--config PATH`), `(gna config)` builds the alist, and this module
 //! turns it into the types the service and the centre already use.
 //!
 //! A missing settings file is not an error: it is today's defaults.  A file
@@ -23,7 +23,7 @@ use crate::guile::{self, Guile, SchemeValue};
 use crate::{Style, ToastPosition, VERSION};
 
 /// How long a toast lives when a client leaves the decision to the daemon,
-/// in milliseconds.  This is the protocol's `-1`, and the value Chime has
+/// in milliseconds.  This is the protocol's `-1`, and the value Gná has
 /// always answered.
 pub const DEFAULT_TIMEOUT_MS: i64 = 10_000;
 
@@ -33,7 +33,7 @@ pub const DEFAULT_MAX_TOASTS: usize = 5;
 /// The most notices a settings file may ask for.
 const MAX_TOAST_LIMIT: usize = 64;
 
-/// What one Chime process runs with: the palette, the stylesheet, and the
+/// What one Gná process runs with: the palette, the stylesheet, and the
 /// three decisions that used to be constants.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
@@ -70,7 +70,7 @@ impl Default for Settings {
 }
 
 impl Settings {
-    /// The settings one alist from `(chime config)` describes.
+    /// The settings one alist from `(gna config)` describes.
     ///
     /// Every field starts at `Settings::default`, so a key that is absent, `#f`
     /// or unknown leaves it alone.  A key that is present but unusable is
@@ -205,7 +205,7 @@ impl Settings {
         let show = |value: &Option<String>| value.clone().unwrap_or_else(|| "-".to_owned());
 
         format!(
-            "chime {VERSION} settings\n\
+            "gna {VERSION} settings\n\
              config: {}\n\
              style-css: {}\n\
              foreground: {}\n\
@@ -314,7 +314,7 @@ thread_local! {
     static RUNTIME: RefCell<Slot> = const { RefCell::new(Slot::Unstarted) };
 }
 
-/// Start Guile once, with `(chime config)` on its load path.  Later calls are
+/// Start Guile once, with `(gna config)` on its load path.  Later calls are
 /// no-ops, including the failed one: a runtime that did not start is not worth
 /// starting twice.
 pub fn install() -> Result<(), String> {
@@ -366,12 +366,12 @@ pub fn load(config: &Path) -> Result<Settings, String> {
         })?;
         let entries = match value {
             SchemeValue::Alist(entries) => entries,
-            // `(chime-settings)` answers `'()` before anything was configured,
+            // `(gna-settings)` answers `'()` before anything was configured,
             // and an empty alist reads the same way: the defaults.
             SchemeValue::List(items) if items.is_empty() => Vec::new(),
             other => {
                 return Err(format!(
-                    "(chime-settings) answered {} instead of an alist",
+                    "(gna-settings) answered {} instead of an alist",
                     guile::describe(&other)
                 ));
             }
@@ -387,7 +387,7 @@ pub fn load(config: &Path) -> Result<Settings, String> {
 
 /// The settings file a daemon reads when no path is given.
 pub fn default_config_path() -> PathBuf {
-    config_directory().join("chime/settings.scm")
+    config_directory().join("gna/settings.scm")
 }
 
 /// `$XDG_CONFIG_HOME`, or `~/.config` when it is unset.
@@ -403,7 +403,7 @@ pub fn config_directory() -> PathBuf {
     PathBuf::from(".")
 }
 
-/// The directories `(chime config)` may live in, most specific first.
+/// The directories `(gna config)` may live in, most specific first.
 ///
 /// Only paths the user or the installer chose: a packaged daemon must not load
 /// whatever happens to sit beside the caller, so the working directory is never
@@ -411,8 +411,7 @@ pub fn config_directory() -> PathBuf {
 pub fn scheme_paths() -> Vec<PathBuf> {
     let mut candidates = Vec::new();
 
-    if let Some(directory) = std::env::var_os("CHIME_SCHEME_DIR").filter(|value| !value.is_empty())
-    {
+    if let Some(directory) = std::env::var_os("GNA_SCHEME_DIR").filter(|value| !value.is_empty()) {
         candidates.push(PathBuf::from(directory));
     }
 
@@ -451,7 +450,7 @@ mod tests {
     fn the_default_config_path_is_under_the_config_directory() {
         let path = default_config_path();
 
-        assert!(path.ends_with("chime/settings.scm"));
+        assert!(path.ends_with("gna/settings.scm"));
     }
 
     #[test]

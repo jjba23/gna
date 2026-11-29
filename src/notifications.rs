@@ -1,4 +1,4 @@
-// chime -- a notification daemon for the desktop
+// gna -- a notification daemon for the desktop
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -439,7 +439,7 @@ impl NotificationService {
                     if let Some(inner) = weak.upgrade() {
                         inner.borrow_mut().owner_acquired = false;
                         log_warn(&format!(
-                            "{name} is owned by another daemon: chime keeps its store"
+                            "{name} is owned by another daemon: gna keeps its store"
                         ));
                     }
                 }
@@ -758,7 +758,7 @@ fn handle_method(
             invocation.return_value(Some(&value));
         }
         "GetServerInformation" => {
-            let value = ("chime", "chime", env!("CARGO_PKG_VERSION"), "1.2").to_variant();
+            let value = ("gna", "gna", env!("CARGO_PKG_VERSION"), "1.2").to_variant();
 
             invocation.return_value(Some(&value));
         }
@@ -789,7 +789,7 @@ fn handle_method(
         _ => {
             invocation.return_error(
                 gio::DBusError::UnknownMethod,
-                &format!("chime does not implement {method}"),
+                &format!("gna does not implement {method}"),
             );
         }
     }
@@ -857,11 +857,11 @@ fn request_from(parameters: &glib::Variant) -> Option<NotificationRequest> {
 }
 
 fn log_info(message: &str) {
-    eprintln!("chime-notifications: {message}");
+    eprintln!("gna-notifications: {message}");
 }
 
 fn log_warn(message: &str) {
-    eprintln!("chime-notifications: {message}");
+    eprintln!("gna-notifications: {message}");
 }
 
 impl Default for NotificationService {

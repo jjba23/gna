@@ -1,11 +1,11 @@
-# chime -- a notification daemon for the desktop
+# gna -- a notification daemon for the desktop
 #
 # SPDX-License-Identifier: MIT
 # Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 [package]
-name = "chime"
-version = "0.2.0"
+name = "gna"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"
@@ -13,11 +13,11 @@ description = "A standalone notification daemon and centre for GTK4 desktops"
 publish = false
 
 [lib]
-name = "chime"
+name = "gna"
 path = "src/lib.rs"
 
 [[bin]]
-name = "chime"
+name = "gna"
 path = "src/main.rs"
 
 [dependencies]

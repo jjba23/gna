@@ -1,11 +1,11 @@
-// chime -- a notification daemon for the desktop
+// gna -- a notification daemon for the desktop
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 //! A standalone notification service and centre.
 //!
-//! Chime owns `org.freedesktop.Notifications`, the history, grouping, the
+//! Gná owns `org.freedesktop.Notifications`, the history, grouping, the
 //! toast stack and the centre surface.  It reads its own Scheme settings with
 //! libguile, and has no dependency on a shell or a bar crate.
 
@@ -25,7 +25,7 @@ pub use notifications::NotificationService;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The small palette a notification surface needs.  It is deliberately not a
-/// bar record: Chime only paints its own windows.
+/// bar record: Gná only paints its own windows.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Style {
     pub foreground: Option<String>,
@@ -100,10 +100,10 @@ impl ToastPosition {
 }
 
 pub fn widget_id(name: &str) -> String {
-    format!("chime-{name}")
+    format!("gna-{name}")
 }
 
-/// The generated stylesheet for one Chime surface.
+/// The generated stylesheet for one Gná surface.
 pub fn css(widget_id: &str, style: &Style, root_class: &str, extra: Option<&str>) -> String {
     let foreground = style.foreground.as_deref().unwrap_or("#f2f0eb");
     let background = style.background.as_deref().unwrap_or("#181b22");
@@ -145,10 +145,10 @@ pub fn css(widget_id: &str, style: &Style, root_class: &str, extra: Option<&str>
            {font}\n\
            {font_size}\n\
          }}\n\
-         .chime-panel-button {{ padding: 4px; min-width: 24px; min-height: 24px;\n\
+         .gna-panel-button {{ padding: 4px; min-width: 24px; min-height: 24px;\n\
            border: none; border-radius: 8px; background: transparent; box-shadow: none; }}\n\
-         .chime-panel-button:hover {{ background: alpha({accent}, 0.18); }}\n\
-         .chime-panel-button:checked {{ background: alpha({accent}, 0.28); }}\n\
+         .gna-panel-button:hover {{ background: alpha({accent}, 0.18); }}\n\
+         .gna-panel-button:checked {{ background: alpha({accent}, 0.28); }}\n\
          {extra}\n"
     )
 }
@@ -188,16 +188,11 @@ mod tests {
 
     #[test]
     fn the_default_style_paints_the_same_colours() {
-        let sheet = css(
-            "chime-notifications",
-            &Style::default(),
-            "chime-panel",
-            None,
-        );
+        let sheet = css("gna-notifications", &Style::default(), "gna-panel", None);
 
         assert!(sheet.contains("background-color: #181b22;"));
         assert!(sheet.contains("border-radius: 14px;"));
-        assert!(sheet.contains("window#chime-notifications .chime-panel"));
+        assert!(sheet.contains("window#gna-notifications .gna-panel"));
     }
 
     #[test]
@@ -206,7 +201,7 @@ mod tests {
             opacity: 0.5,
             ..Style::default()
         };
-        let sheet = css("chime-panel", &style, "chime-panel", None);
+        let sheet = css("gna-panel", &style, "gna-panel", None);
 
         assert!(sheet.contains("alpha(#181b22, 0.500)"));
     }

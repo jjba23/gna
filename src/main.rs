@@ -1,16 +1,16 @@
-// chime -- a notification daemon for the desktop
+// gna -- a notification daemon for the desktop
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! Chime's command line and GTK application.
+//! Gná's command line and GTK application.
 //!
-//! The process is a single-instance GApplication.  A later `chime --show` is
+//! The process is a single-instance GApplication.  A later `gna --show` is
 //! forwarded to the running daemon through the command-line signal, so the
 //! notification centre has one owner and one history.
 //!
 //! The daemon configures itself: libguile evaluates
-//! `$XDG_CONFIG_HOME/chime/settings.scm` (or `--config PATH`) and the settings
+//! `$XDG_CONFIG_HOME/gna/settings.scm` (or `--config PATH`) and the settings
 //! it produces decide the palette, the stylesheet and the centre's behaviour.
 //! A flag still works and still wins, so an old shell invocation behaves as it
 //! did; a save of the file is picked up by a watch, so a running daemon changes
@@ -24,24 +24,24 @@ use gtk::gio;
 use gtk::prelude::*;
 use gtk4 as gtk;
 
-use chime::settings::{self, Settings};
-use chime::{NotificationCenter, NotificationService, VERSION};
+use gna::settings::{self, Settings};
+use gna::{NotificationCenter, NotificationService, VERSION};
 
 const HELP: &str = "\
-chime -- a notification daemon for the desktop
+gna -- a notification daemon for the desktop
 
-Usage: chime [OPTIONS]
+Usage: gna [OPTIONS]
 
   --show             Start the daemon with the notification centre open
   --toggle           Start it and toggle the centre
   --config PATH      Read this Scheme settings file
-                     (default: $XDG_CONFIG_HOME/chime/settings.scm)
+                     (default: $XDG_CONFIG_HOME/gna/settings.scm)
   --print-config     Print the resolved settings and exit; no display needed
   --style-css FILE   Read extra stylesheet from FILE; beats the configured one
   -h, --help         Show this help
   -V, --version      Show the version
 
-Chime reads its own settings with libguile.  A file that says nothing gets the
+Gná reads its own settings with libguile.  A file that says nothing gets the
 built-in palette, a file that raises is reported and the daemon keeps what it
 had, and a save is reloaded while the daemon stays resident.
 ";
@@ -51,7 +51,7 @@ struct Options {
     show: bool,
     toggle: bool,
     /// The settings file this command line names, if it names one at all: a
-    /// forwarded `chime --show` must not take the daemon away from the file it
+    /// forwarded `gna --show` must not take the daemon away from the file it
     /// was started with.
     config: Option<PathBuf>,
     print_config: bool,
@@ -105,7 +105,7 @@ fn main() -> ExitCode {
         .iter()
         .any(|argument| argument == "-V" || argument == "--version")
     {
-        println!("chime {VERSION}");
+        println!("gna {VERSION}");
 
         return ExitCode::SUCCESS;
     }
@@ -122,7 +122,7 @@ fn main() -> ExitCode {
     }
 
     let application = gtk::Application::builder()
-        .application_id("org.jointhefreeworld.chime")
+        .application_id("org.jointhefreeworld.gna")
         .flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE)
         .build();
 
@@ -137,7 +137,7 @@ fn main() -> ExitCode {
         let options = match parse_options(&arguments) {
             Ok(options) => options,
             Err(message) => {
-                eprintln!("chime: {message}; try --help");
+                eprintln!("gna: {message}; try --help");
 
                 return 2.into();
             }
@@ -271,7 +271,7 @@ fn reload_settings() {
             LAST_ERROR.with(|last| *last.borrow_mut() = None);
 
             if apply_settings(settings) {
-                eprintln!("chime: settings from {}", path.display());
+                eprintln!("gna: settings from {}", path.display());
                 // The stylesheet the settings name may be a different file than
                 // the one being watched, so the set of watches follows it.
                 watch_config();
@@ -313,7 +313,7 @@ fn apply_settings(mut settings: Settings) -> bool {
     }
 
     for warning in warnings {
-        eprintln!("chime: {warning}");
+        eprintln!("gna: {warning}");
     }
 
     if let Some(service) = SERVICE.with(|slot| slot.borrow().clone()) {
@@ -343,7 +343,7 @@ fn report_once(message: &str) {
     });
 
     if !repeated {
-        eprintln!("chime: {message}");
+        eprintln!("gna: {message}");
     }
 }
 
@@ -382,7 +382,7 @@ fn watch_config() {
                 Ok(monitor) => monitor,
                 Err(error) => {
                     eprintln!(
-                        "chime: cannot watch {}: {error}; a save needs a restart",
+                        "gna: cannot watch {}: {error}; a save needs a restart",
                         path.display()
                     );
 
@@ -406,7 +406,7 @@ fn print_config(options: &Options) -> ExitCode {
     let mut settings = match settings::load(&config) {
         Ok(settings) => settings,
         Err(message) => {
-            eprintln!("chime: {message}");
+            eprintln!("gna: {message}");
 
             broken = true;
 
@@ -419,7 +419,7 @@ fn print_config(options: &Options) -> ExitCode {
     }
 
     for warning in &settings.warnings {
-        eprintln!("chime: {warning}");
+        eprintln!("gna: {warning}");
     }
 
     print!("{}", settings.render(&config));
@@ -475,7 +475,7 @@ fn activate(application: &gtk::Application) {
 }
 
 fn usage_error(message: &str) -> ExitCode {
-    eprintln!("chime: {message}; try --help");
+    eprintln!("gna: {message}; try --help");
 
     ExitCode::from(2)
 }

@@ -1,4 +1,4 @@
-// chime -- a notification daemon for the desktop
+// gna -- a notification daemon for the desktop
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -276,7 +276,7 @@ impl NotificationCenter {
         service: &NotificationService,
         settings: &Settings,
     ) -> Self {
-        let panel_window = surface_window(application, "notifications", "chime notifications");
+        let panel_window = surface_window(application, "notifications", "gna notifications");
         let panel = gtk::Box::new(gtk::Orientation::Vertical, 8);
         let header = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         let heading = gtk::Box::new(gtk::Orientation::Vertical, 1);
@@ -288,11 +288,11 @@ impl NotificationCenter {
         let scroller = gtk::ScrolledWindow::new();
         let groups = gtk::Box::new(gtk::Orientation::Vertical, 14);
 
-        panel.add_css_class("chime-panel");
+        panel.add_css_class("gna-panel");
         panel.set_size_request(PANEL_WIDTH, -1);
-        title.add_css_class("chime-panel-title");
+        title.add_css_class("gna-panel-title");
         title.set_xalign(0.0);
-        summary.add_css_class("chime-panel-subtitle");
+        summary.add_css_class("gna-panel-subtitle");
         summary.set_xalign(0.0);
         heading.set_hexpand(true);
         heading.append(&title);
@@ -301,8 +301,8 @@ impl NotificationCenter {
         dnd.set_child(Some(&gtk::Image::from_icon_name(
             "notifications-disabled-symbolic",
         )));
-        dnd.add_css_class("chime-panel-button");
-        dnd.add_css_class("chime-dnd");
+        dnd.add_css_class("gna-panel-button");
+        dnd.add_css_class("gna-dnd");
         dnd.set_tooltip_text(Some("Do not disturb"));
 
         header.append(&heading);
@@ -310,7 +310,7 @@ impl NotificationCenter {
         header.append(&clear);
         header.append(&close);
 
-        groups.add_css_class("chime-notification-groups");
+        groups.add_css_class("gna-notification-groups");
         scroller.set_child(Some(&groups));
         scroller.set_vexpand(true);
         scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
@@ -319,10 +319,10 @@ impl NotificationCenter {
         panel.append(&scroller);
         panel_window.set_child(Some(&panel));
 
-        let toast_window = surface_window(application, "toasts", "chime toasts");
+        let toast_window = surface_window(application, "toasts", "gna toasts");
         let toast_stack = gtk::Box::new(gtk::Orientation::Vertical, 8);
 
-        toast_stack.add_css_class("chime-toast-stack");
+        toast_stack.add_css_class("gna-toast-stack");
         toast_stack.set_size_request(TOAST_WIDTH, -1);
         toast_window.set_child(Some(&toast_stack));
 
@@ -492,7 +492,7 @@ impl NotificationCenter {
 
         if layered {
             panel.init_layer_shell();
-            panel.set_namespace(Some("chime-notifications"));
+            panel.set_namespace(Some("gna-notifications"));
             panel.set_layer(Layer::Overlay);
             panel.set_anchor(Edge::Top, true);
             panel.set_anchor(Edge::Bottom, true);
@@ -505,7 +505,7 @@ impl NotificationCenter {
             panel.set_keyboard_mode(KeyboardMode::None);
 
             toast.init_layer_shell();
-            toast.set_namespace(Some("chime-toasts"));
+            toast.set_namespace(Some("gna-toasts"));
             toast.set_layer(Layer::Overlay);
             toast.set_exclusive_zone(0);
             toast.set_keyboard_mode(KeyboardMode::None);
@@ -662,18 +662,18 @@ impl NotificationCenter {
         if !group.icon.is_empty() {
             let mark = icon_image(&group.icon, 18);
 
-            mark.add_css_class("chime-group-icon");
+            mark.add_css_class("gna-group-icon");
             header.append(&mark);
         }
 
         title.set_markup(&format::markup_escape(&group.app));
-        title.add_css_class("chime-group-title");
+        title.add_css_class("gna-group-title");
         title.set_xalign(0.0);
         title.set_hexpand(true);
 
         let count = gtk::Label::new(Some(&group.notifications.len().to_string()));
 
-        count.add_css_class("chime-group-count");
+        count.add_css_class("gna-group-count");
         header.append(&title);
         header.append(&count);
 
@@ -696,15 +696,15 @@ impl NotificationCenter {
         let summary = gtk::Label::new(None);
         let close = panel_button("window-close-symbolic", "Dismiss");
 
-        card.add_css_class("chime-notification");
-        card.add_css_class("chime-card");
+        card.add_css_class("gna-notification");
+        card.add_css_class("gna-card");
 
         if notification.urgency >= 2 {
             card.add_css_class("critical");
         }
 
         summary.set_markup(&format::markup_escape(&notification.summary));
-        summary.add_css_class("chime-notification-summary");
+        summary.add_css_class("gna-notification-summary");
         summary.set_xalign(0.0);
         summary.set_ellipsize(gtk::pango::EllipsizeMode::End);
         summary.set_hexpand(true);
@@ -713,7 +713,7 @@ impl NotificationCenter {
             let image = icon_image(notification.icon(), if toast { 32 } else { 36 });
 
             image.set_valign(gtk::Align::Start);
-            image.add_css_class("chime-notification-icon");
+            image.add_css_class("gna-notification-icon");
             head.append(&image);
         }
 
@@ -725,7 +725,7 @@ impl NotificationCenter {
             let body = gtk::Label::new(None);
 
             set_body(&body, &notification.body);
-            body.add_css_class("chime-notification-body");
+            body.add_css_class("gna-notification-body");
             body.set_xalign(0.0);
             body.set_wrap(true);
             body.set_wrap_mode(gtk::pango::WrapMode::WordChar);
@@ -739,7 +739,7 @@ impl NotificationCenter {
         if !toast {
             let stamp = gtk::Label::new(Some(&time_label(notification.timestamp_us)));
 
-            stamp.add_css_class("chime-notification-time");
+            stamp.add_css_class("gna-notification-time");
             stamp.set_xalign(0.0);
             stamp.set_hexpand(true);
             footer.append(&stamp);
@@ -758,7 +758,7 @@ impl NotificationCenter {
             let action_id = action.id.clone();
             let action_service = service.clone();
 
-            button.add_css_class("chime-notification-action");
+            button.add_css_class("gna-notification-action");
             button.connect_clicked(move |_| {
                 action_service.invoke(id, Some(&action_id));
             });
@@ -923,10 +923,10 @@ impl NotificationCenter {
         let panel_css = css(
             &widget_id("notifications"),
             bar,
-            "chime-panel",
+            "gna-panel",
             bar.css.as_deref(),
         );
-        let toast_css = css(&widget_id("toasts"), bar, "chime-toast-stack", None);
+        let toast_css = css(&widget_id("toasts"), bar, "gna-toast-stack", None);
         let css = gtk::CssProvider::new();
 
         css.load_from_string(&format!("{BASE_CSS}\n{panel_css}\n{toast_css}"));
@@ -976,7 +976,7 @@ fn surface_window(
         .build();
 
     window.set_widget_name(&widget_id(name));
-    window.add_css_class("chime-surface");
+    window.add_css_class("gna-surface");
     window.set_decorated(false);
 
     window
@@ -985,7 +985,7 @@ fn surface_window(
 fn panel_button(icon: &str, tooltip: &str) -> gtk::Button {
     let button = gtk::Button::from_icon_name(icon);
 
-    button.add_css_class("chime-panel-button");
+    button.add_css_class("gna-panel-button");
     button.set_tooltip_text(Some(tooltip));
 
     button
@@ -1016,11 +1016,11 @@ fn empty_state() -> gtk::Box {
     let title = gtk::Label::new(Some("You are all caught up."));
     let hint = gtk::Label::new(Some("Notifications show up here, newest first."));
 
-    empty.add_css_class("chime-panel-empty");
+    empty.add_css_class("gna-panel-empty");
     mark.set_pixel_size(44);
-    mark.add_css_class("chime-panel-empty-icon");
-    title.add_css_class("chime-panel-empty-title");
-    hint.add_css_class("chime-panel-empty-hint");
+    mark.add_css_class("gna-panel-empty-icon");
+    title.add_css_class("gna-panel-empty-title");
+    hint.add_css_class("gna-panel-empty-hint");
     mark.set_halign(gtk::Align::Center);
     title.set_halign(gtk::Align::Center);
     hint.set_halign(gtk::Align::Center);
@@ -1034,17 +1034,17 @@ fn empty_state() -> gtk::Box {
 }
 
 const BASE_CSS: &str = "
-    .chime-surface {
+    .gna-surface {
         background-color: transparent;
     }
-    .chime-panel {
+    .gna-panel {
         border-radius: 14px;
     }
-    .chime-panel-title {
+    .gna-panel-title {
         font-weight: 700;
         font-size: 1.05em;
     }
-    .chime-panel-button {
+    .gna-panel-button {
         padding: 4px;
         min-width: 24px;
         min-height: 24px;
@@ -1053,37 +1053,37 @@ const BASE_CSS: &str = "
         background: transparent;
         box-shadow: none;
     }
-    .chime-panel-button:hover {
+    .gna-panel-button:hover {
         background: alpha(currentColor, 0.12);
     }
-    .chime-panel-button:checked {
+    .gna-panel-button:checked {
         background: alpha(currentColor, 0.18);
     }
-    .chime-panel-subtitle {
+    .gna-panel-subtitle {
         opacity: 0.55;
         font-size: 0.85em;
     }
-    .chime-panel-empty {
+    .gna-panel-empty {
         padding: 30px 8px;
     }
-    .chime-panel-empty-icon {
+    .gna-panel-empty-icon {
         opacity: 0.3;
     }
-    .chime-panel-empty-title {
+    .gna-panel-empty-title {
         font-weight: 600;
     }
-    .chime-panel-empty-hint {
+    .gna-panel-empty-hint {
         opacity: 0.5;
         font-size: 0.88em;
     }
-    .chime-group-title {
+    .gna-group-title {
         font-weight: 600;
         font-size: 0.95em;
     }
-    .chime-group-icon {
+    .gna-group-icon {
         opacity: 0.9;
     }
-    .chime-group-count {
+    .gna-group-count {
         opacity: 0.7;
         font-size: 0.78em;
         min-width: 0;
@@ -1091,40 +1091,40 @@ const BASE_CSS: &str = "
         border-radius: 999px;
         background: alpha(currentColor, 0.1);
     }
-    .chime-card {
+    .gna-card {
         padding: 12px;
         border-radius: 12px;
         background: alpha(currentColor, 0.06);
     }
-    .chime-notification:hover {
+    .gna-notification:hover {
         background: alpha(currentColor, 0.09);
     }
-    .chime-notification.critical {
+    .gna-notification.critical {
         border-left: 3px solid #e01b24;
     }
-    .chime-notification-icon {
+    .gna-notification-icon {
         border-radius: 6px;
     }
-    .chime-notification-summary {
+    .gna-notification-summary {
         font-weight: 600;
     }
-    .chime-notification-body {
+    .gna-notification-body {
         opacity: 0.85;
         font-size: 0.95em;
     }
-    .chime-notification-time {
+    .gna-notification-time {
         opacity: 0.5;
         font-size: 0.85em;
     }
-    .chime-notification-action {
+    .gna-notification-action {
         padding: 3px 9px;
         border-radius: 7px;
         background: alpha(currentColor, 0.08);
     }
-    .chime-notification-action:hover {
+    .gna-notification-action:hover {
         background: alpha(currentColor, 0.16);
     }
-    .chime-toast-stack .chime-card {
+    .gna-toast-stack .gna-card {
         background: alpha(currentColor, 0.10);
         border: 1px solid alpha(currentColor, 0.08);
         box-shadow: 0 8px 24px alpha(black, 0.28);

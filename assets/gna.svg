@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="256" viewBox="0 0 512 256" role="img" aria-labelledby="title desc">
+  <title id="title">Gná — a notification daemon and centre for GTK4 desktops</title>
+  <desc id="desc">A cream bell with a blue clapper and a blue messenger wing, beside the wordmark Gná.</desc>
+
+  <defs>
+    <linearGradient id="surface" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1d212b"/>
+      <stop offset="1" stop-color="#181b22"/>
+    </linearGradient>
+  </defs>
+
+  <!-- the surface: the centre's own card colour -->
+  <rect x="2" y="2" width="508" height="252" rx="44" fill="url(#surface)" stroke="#2c3240" stroke-width="2"/>
+
+  <!-- the bell's halo, in the default accent -->
+  <circle cx="120" cy="126" r="78" fill="#7aa2f7" opacity="0.10"/>
+
+  <!-- Gná's errand: a bell that goes and comes back -->
+  <g>
+    <circle cx="120" cy="54" r="7" fill="#f2f0eb"/>
+    <path d="M120 62
+             C 97 62, 82 81, 82 104
+             L 82 118
+             C 82 133, 74 145, 64 153
+             L 176 153
+             C 166 145, 158 133, 158 118
+             L 158 104
+             C 158 81, 143 62, 120 62 Z"
+          fill="#f2f0eb"/>
+    <path d="M96 106
+             C 96 86, 106 72, 120 68"
+          fill="none" stroke="#c9c6bd" stroke-width="3" stroke-linecap="round" opacity="0.7"/>
+    <circle cx="120" cy="164" r="8" fill="#7aa2f7"/>
+  </g>
+
+  <!-- the messenger's wing, three feathers in the accent -->
+  <g fill="none" stroke="#7aa2f7" stroke-width="5" stroke-linecap="round" opacity="0.85">
+    <path d="M163 104 C 178 96, 191 92, 205 92"/>
+    <path d="M163 120 C 180 114, 194 111, 209 112"/>
+    <path d="M163 136 C 178 133, 191 133, 204 136"/>
+  </g>
+
+  <!-- the wordmark -->
+  <text x="222" y="134"
+        font-family="Inter, 'Segoe UI', Ubuntu, Helvetica, Arial, sans-serif"
+        font-size="84" font-weight="700" letter-spacing="1" fill="#f2f0eb">Gná</text>
+  <text x="226" y="172"
+        font-family="Inter, 'Segoe UI', Ubuntu, Helvetica, Arial, sans-serif"
+        font-size="19" font-weight="500" letter-spacing="0.6" fill="#7aa2f7">a notification daemon &amp; centre</text>
+</svg>

@@ -1,21 +1,61 @@
 #+title: Changelog and News 📰
 #+options: toc:nil
 
-All notable changes to chime. Changes are listed per release, and within each
+All notable changes to Gná. Changes are listed per release, and within each
 release under what was added, changed or verified.
 
-*[Unreleased]
+** v0.3.0 (2026-11-29) — Gná
+
+Gná is the new name of this project; the daemon is the same one, now with its
+own identity from the binary to the settings path.
+
+*** Changed
+
+- *The project is called Gná now*, after Frigg's messenger who carries word
+  between worlds, and its binary is =gna=.  The name reaches everywhere it has
+  to: the crate and the binary (=gna=), the settings language (=(gna config)=,
+  =(gna!=), =(gna-settings)=, =(gna-reset!)=), the settings path
+  (=$XDG_CONFIG_HOME/gna/settings.scm=), the environment variable
+  (=GNA_SCHEME_DIR=), the installed module (=share/guile/site/3.0/gna=), the
+  application id (=org.jointhefreeworld.gna=), the window namespaces
+  (=gna-notifications= and =gna-toasts=) and every CSS class (=.gna-*=).
+- A settings file and a stylesheet written for 0.2.0 need the same two edits:
+  =(use-modules (chime config))= becomes =(use-modules (gna config))=,
+  =(chime! ...)= becomes =(gna! ...)=, and selectors that named a =.chime-*=
+  class now name a =.gna-*= one.  Everything else — keys, defaults, behaviour —
+  is untouched.
+- =scripts/release.sh= names its tarball after the crate rather than after
+  whatever the checkout directory happens to be called, and it now keeps
+  =guix.scm='s version in agreement with =Cargo.toml= and =default.nix= as
+  well.
+
+*** Added
+
+- =assets/gna.svg=, the bell-and-wing logo the README now opens with;
+  =default.nix= and =guix.scm= install it beside the documents.
+- The README was rewritten: features, requirements, four ways to install, a
+  quick start, the full settings reference, the CSS class list, the settings
+  language, troubleshooting and a contributing guide.
+
+*** Verified
+
+- =cargo fmt --all --check=, =cargo clippy --all-targets --offline -- -D
+  warnings= and =cargo test --offline= pass with the new names, including the
+  =config= test binary, whose Scheme files now import =(gna config)=.
+- =scripts/release.sh check= reports that =Cargo.toml=, =default.nix= and
+  =guix.scm= agree on 0.3.0, and a search of the tree finds no remaining
+  reference to the old name outside this changelog.
 
 ** v0.2.0 (2026-11-29)
 
 *** Added
 
-- *Chime reads its own Scheme configuration.*  The daemon no longer needs a
-  shell to evaluate settings for it: =chime --config PATH= evaluates a Scheme
+- *Gná reads its own Scheme configuration.*  The daemon no longer needs a
+  shell to evaluate settings for it: =gna --config PATH= evaluates a Scheme
   file with libguile and configures the service and the centre from it.  The
-  default is =$XDG_CONFIG_HOME/chime/settings.scm=, the language is
-  =(chime config)=, and a file that says nothing is today's defaults.
-- The language: =(chime! ...)= with =#:style-css=, the palette and material
+  default is =$XDG_CONFIG_HOME/gna/settings.scm=, the language is
+  =(gna config)=, and a file that says nothing is today's defaults.
+- The language: =(gna! ...)= with =#:style-css=, the palette and material
   (=#:foreground=, =#:background=, =#:accent=, =#:border-color=, =#:radius=,
   =#:opacity=, =#:top-margin=, =#:font=, =#:font-size=) and the centre's own
   behaviour (=#:do-not-disturb?=, =#:timeout=, =#:max-toasts=, =#:position=).
@@ -25,7 +65,7 @@ release under what was added, changed or verified.
 - The settings file and the stylesheet it names are watched: a save is applied
   while the daemon stays resident.  A save that raises is reported and the
   previous settings stay in force.
-- =CHIME_SCHEME_DIR=, and =share/guile/site/3.0/chime= installed beside the
+- =GNA_SCHEME_DIR=, and =share/guile/site/3.0/gna= installed beside the
   binary, for a build that is not installed.
 - Guile is the fourth decision a settings file makes: the default toast timeout
   and the toast limit were constants (=DEFAULT_TIMEOUT_MS= and =TOAST_LIMIT=)
@@ -35,13 +75,13 @@ release under what was added, changed or verified.
 
 - A command-line flag still beats the file: =--style-css FILE= overrides a
   configured =#:style-css=, and an old shell invocation behaves as before.  A
-  forwarded =chime --show= no longer has to repeat the daemon's =--config=.
+  forwarded =gna --show= no longer has to repeat the daemon's =--config=.
 - The settings file is read as source and evaluated rather than handed to
   Scheme's `load`: `load` caches compiled copies per path and can serve a
   same-second save stale.  Each read starts from a cleared language, so a line
   a save removes falls back to its default instead of surviving.
-- =default.nix= and =guix.scm= install =scheme/chime= to
-  =share/guile/site/3.0/chime= and build against Guile 3.0.
+- =default.nix= and =guix.scm= install =scheme/gna= to
+  =share/guile/site/3.0/gna= and build against Guile 3.0.
 
 *** Verified
 
@@ -52,7 +92,7 @@ release under what was added, changed or verified.
   the defaults, a partial file keeps them elsewhere, an unknown key is ignored,
   a wrong value is a warning, a broken file is an error and a missing file is
   the defaults.
-- Headless =chime --print-config --config ...= runs for a full file (exit 0,
+- Headless =gna --print-config --config ...= runs for a full file (exit 0,
   every key printed), a missing file (exit 0, the defaults) and a broken file
   (exit 2, the reason on stderr, the defaults on stdout).
 - A live session run: the daemon owned =org.freedesktop.Notifications=, posted

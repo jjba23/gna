@@ -1,4 +1,4 @@
-# chime -- a notification daemon for the desktop
+# gna -- a notification daemon for the desktop
 #
 # SPDX-License-Identifier: MIT
 # Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -14,8 +14,8 @@
 }:
 
 rustPlatform.buildRustPackage (finalAttrs: {
-  pname = "chime";
-  version = "0.2.0";
+  pname = "gna";
+  version = "0.3.0";
 
   src = lib.cleanSourceWith {
     src = ./.;
@@ -55,23 +55,25 @@ rustPlatform.buildRustPackage (finalAttrs: {
   installPhase = ''
     runHook preInstall
 
-    install -Dm755 target/release/chime $out/bin/chime
+    install -Dm755 target/release/gna $out/bin/gna
 
     # The settings language, installed where `scheme_paths` looks for it.
     install -d $out/share/guile/site/3.0
-    cp -R scheme/chime $out/share/guile/site/3.0/chime
+    cp -R scheme/gna $out/share/guile/site/3.0/gna
 
-    install -Dm644 README.org $out/share/doc/chime/README.org
-    install -Dm644 NEWS.org $out/share/doc/chime/NEWS.org
-    install -Dm644 LICENSE $out/share/licenses/chime/LICENSE
+    install -Dm644 README.org $out/share/doc/gna/README.org
+    install -Dm644 NEWS.org $out/share/doc/gna/NEWS.org
+    install -Dm644 assets/gna.svg $out/share/doc/gna/assets/gna.svg
+    install -Dm644 LICENSE $out/share/licenses/gna/LICENSE
 
     runHook postInstall
   '';
 
   meta = with lib; {
-    description = "A standalone notification daemon and centre";
-    homepage = "https://github.com/jjba23/chime";
+    description = "A standalone notification daemon and centre for GTK4 desktops";
+    homepage = "https://github.com/jjba23/gna";
     license = licenses.mit;
+    mainProgram = "gna";
     platforms = platforms.linux;
   };
 })

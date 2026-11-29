@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# A release has to agree in Cargo.toml and default.nix.  This keeps that
-# agreement checkable and puts the tag, tarball, checksum and GitHub release on
-# one path.
+# A release has to agree in Cargo.toml, default.nix and guix.scm.  This keeps
+# that agreement checkable and puts the tag, tarball, checksum and GitHub
+# release on one path.
 set -euo pipefail
 unset CDPATH
 
@@ -15,8 +15,8 @@ Usage:
   scripts/release.sh verify
   scripts/release.sh publish
 
-check       Verify that Cargo.toml and default.nix agree on VERSION.
-set-version Update both manifests to VERSION.
+check       Verify that Cargo.toml, default.nix and guix.scm agree on VERSION.
+set-version Update all three manifests to VERSION.
 verify      Run fmt, clippy and the test suite.
 publish     Verify, create and push the tag, build a tarball/checksum, and
             create the GitHub release.
@@ -27,6 +27,10 @@ die() { printf 'release: %s\n' "$*" >&2; exit 1; }
 
 cargo_version() { sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1; }
 nix_version() { sed -n 's/^  version = "\([^"]*\)";/\1/p' default.nix | head -n 1; }
+guix_version() { sed -n 's/^    (version "\([^"]*\)")/\1/p' guix.scm | head -n 1; }
+# The project's name is the crate's, not the checkout directory's: a clone may
+# be named anything at all and the tarball still says gna-0.3.0.
+package_name() { sed -n 's/^name = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1; }
 current_version() { cargo_version; }
 
 check_version() {
@@ -37,6 +41,8 @@ check_version() {
   [[ "$actual" == "$expected" ]] || die "Cargo.toml is '$actual', expected '$expected'"
   actual=$(nix_version)
   [[ "$actual" == "$expected" ]] || die "default.nix is '$actual', expected '$expected'"
+  actual=$(guix_version)
+  [[ "$actual" == "$expected" ]] || die "guix.scm is '$actual', expected '$expected'"
 }
 
 check_clean() { [[ -z "$(git status --porcelain)" ]] || die "the worktree is not clean"; }
@@ -50,6 +56,7 @@ update_version() {
   local version=$1
   sed -i "0,/^version = \"[^\"]*\"/s//version = \"${version}\"/" Cargo.toml
   sed -i "s/^  version = \"[^\"]*\";/  version = \"${version}\";/" default.nix
+  sed -i "s/^    (version \"[^\"]*\")/    (version \"${version}\")/" guix.scm
 }
 
 verify() {
@@ -63,21 +70,22 @@ verify() {
 }
 
 publish() {
-  local version tarball
+  local version tarball name
   version=$(current_version)
+  name=$(package_name)
   check_clean
   check_version "$version"
   check_tag_available "$version"
   check_release_available "$version"
   verify
   mkdir -p dist
-  tarball="dist/$(basename "$PWD")-${version}.tar.gz"
-  git archive --format=tar.gz --prefix="$(basename "$PWD")-${version}/" -o "$tarball" HEAD
+  tarball="dist/${name}-${version}.tar.gz"
+  git archive --format=tar.gz --prefix="${name}-${version}/" -o "$tarball" HEAD
   sha256sum "$tarball" >"${tarball}.sha256"
-  git tag -a "v${version}" -m "$(basename "$PWD") ${version}"
+  git tag -a "v${version}" -m "${name} ${version}"
   git push origin "$(git branch --show-current)"
   git push origin "v${version}"
-  gh release create "v${version}" --title "$(basename "$PWD") ${version}" \
+  gh release create "v${version}" --title "${name} ${version}" \
     --generate-notes "$tarball" "${tarball}.sha256"
 }
 

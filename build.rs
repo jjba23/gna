@@ -1,4 +1,4 @@
-// chime -- a notification daemon for the desktop
+// gna -- a notification daemon for the desktop
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -10,8 +10,8 @@ fn main() {
     pkg_config::Config::new()
         .atleast_version("3.0")
         .probe("guile-3.0")
-        .expect("chime needs GNU Guile 3.0 development files (guile-3.0.pc)");
+        .expect("gna needs GNU Guile 3.0 development files (guile-3.0.pc)");
 
     println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-env-changed=CHIME_SCHEME_DIR");
+    println!("cargo:rerun-if-env-changed=GNA_SCHEME_DIR");
 }

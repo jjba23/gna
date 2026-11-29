@@ -1,13 +1,13 @@
-// chime -- a notification daemon for the desktop
+// gna -- a notification daemon for the desktop
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! Chime's own Guile runtime.
+//! Gná's own Guile runtime.
 //!
 //! A daemon is configured by a Scheme program, not by another process: this
 //! module starts libguile, evaluates the settings file and reads the alist
-//! `(chime config)` produces.  The boundary has three rules:
+//! `(gna config)` produces.  The boundary has three rules:
 //!
 //! 1. A [`Guile`] handle is created once, on the main thread, and never moved.
 //! 2. Every `SCM` that survives more than one C call is rooted with
@@ -217,16 +217,16 @@ impl Guile {
             GuileError::Evaluation(format!("could not read {}: {error}", config.display()))
         })?;
 
-        self.eval("(use-modules (chime config))")?;
-        self.eval("(chime-reset!)")?;
+        self.eval("(use-modules (gna config))")?;
+        self.eval("(gna-reset!)")?;
 
         self.eval(&source)
     }
 
-    /// The alist `(chime config)` builds for the configuration just loaded.
+    /// The alist `(gna config)` builds for the configuration just loaded.
     pub fn settings(&self) -> Result<SchemeValue, GuileError> {
         let value = self.catch(|| {
-            let procedure = sys::public_ref(c"chime config", c"chime-settings");
+            let procedure = sys::public_ref(c"gna config", c"gna-settings");
 
             Ok(sys::call_0(procedure))
         })?;

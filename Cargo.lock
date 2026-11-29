@@ -54,17 +54,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
-name = "chime"
-version = "0.2.0"
-dependencies = [
- "gtk4",
- "gtk4-layer-shell",
- "libc",
- "pkg-config",
- "tempfile",
-]
-
-[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -318,6 +307,17 @@ checksum = "8b01e8b94529c2698b98f765b887f1e001b76195c1e25d1139aa9336019e745d"
 dependencies = [
  "libc",
  "system-deps 9.0.1",
+]
+
+[[package]]
+name = "gna"
+version = "0.3.0"
+dependencies = [
+ "gtk4",
+ "gtk4-layer-shell",
+ "libc",
+ "pkg-config",
+ "tempfile",
 ]
 
 [[package]]
