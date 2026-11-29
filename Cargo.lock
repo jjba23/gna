@@ -311,7 +311,7 @@ dependencies = [
 
 [[package]]
 name = "gna"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "gtk4",
  "gtk4-layer-shell",
