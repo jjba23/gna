@@ -39,7 +39,7 @@ source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 # A tarball cannot carry the checksum of itself: run `updpkgsums' in this
 # directory once the release that ships this PKGBUILD is tagged, and commit what
 # it writes.  SKIP is a placeholder until then, not a policy.
-sha256sums=('SKIP')
+sha256sums=('ac176e4d6393a4c67df6a2147eb7f7b86e8a6560bdf0ceec410f656b6770d6ee')
 
 build() {
   cd "$srcdir/$pkgname-$pkgver"
