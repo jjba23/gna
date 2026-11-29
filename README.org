@@ -11,12 +11,8 @@ choose and opens a notification centre when you ask.  It reads its own Scheme
 configuration with libguile, so there is no settings file in someone else's
 format and no shell in the loop.
 
-[[https://img.shields.io/badge/license-MIT-4a9e5c.svg]]
-[[https://img.shields.io/badge/version-0.3.3-2b7489.svg]]
-[[https://img.shields.io/badge/rust-1.92%2B-dea584.svg]]
-[[https://img.shields.io/badge/GTK-4.18-4a86cf.svg]]
-[[https://img.shields.io/badge/Guile-3.0-e8b64a.svg]]
-[[https://img.shields.io/badge/platform-Linux%20%C2%B7%20Wayland-6e56cf.svg]]
+[[./badges/license-mit.svg]] [[./badges/version-0.3.3.svg]] [[./badges/rust-1.92+.svg]] [[./badges/gtk-4.18.svg]] [[./badges/guile-3.0.svg]]
+[[./badges/platform-linux-wayland.svg]]
 
 Named for Gná, Frigg's messenger, who rides through air and water to carry word
 between worlds.  A daemon that carries messages for every application on your
