@@ -1,0 +1,236 @@
+// chime -- a notification daemon for the desktop
+//
+// SPDX-License-Identifier: MIT
+// Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+//! Chime's own Scheme configuration, read without a shell and without a
+//! display: the language, the decoded settings, the errors a broken file
+//! produces, and the `--print-config` answer a script can read.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use chime::settings::{self, DEFAULT_MAX_TOASTS, DEFAULT_TIMEOUT_MS, Settings};
+use chime::{Style, ToastPosition, VERSION};
+
+fn write(directory: &Path, name: &str, body: &str) -> PathBuf {
+    let path = directory.join(name);
+
+    std::fs::write(&path, body).expect("write the settings file");
+
+    path
+}
+
+fn main() {
+    // One Guile runtime, started on this thread: that is why this test binary
+    // has its own `main` instead of libtest's worker threads.
+    settings::install().expect("Guile starts");
+
+    let directory = tempfile::tempdir().expect("a temporary directory");
+
+    // A complete configuration: every key, a stylesheet beside it, and a
+    // comment to prove the file is Scheme and not a data format.
+    write(
+        directory.path(),
+        "style.css",
+        ".chime-panel { padding: 20px; }\n",
+    );
+    let config = write(
+        directory.path(),
+        "settings.scm",
+        r##"
+;; The centre's own look.
+(use-modules (chime config))
+
+(chime!
+ #:style-css "style.css"
+ #:foreground "#ebdbb2"
+ #:background "#1d2021"
+ #:accent "#83a598"
+ #:border-color "rgba(235, 219, 178, 0.2)"
+ #:radius 18
+ #:opacity 0.9
+ #:top-margin 26
+ #:font "Iosevka"
+ #:font-size "10pt"
+ #:do-not-disturb? #t
+ #:timeout 4000
+ #:max-toasts 2
+ #:position 'bottom-left)
+"##,
+    );
+    let full = settings::load(&config).expect("the configuration is read");
+
+    assert_eq!(full.style.foreground.as_deref(), Some("#ebdbb2"));
+    assert_eq!(full.style.background.as_deref(), Some("#1d2021"));
+    assert_eq!(full.style.accent.as_deref(), Some("#83a598"));
+    assert_eq!(
+        full.style.border_color.as_deref(),
+        Some("rgba(235, 219, 178, 0.2)")
+    );
+    assert_eq!(full.style.radius, 18);
+    assert_eq!(full.style.opacity, 0.9);
+    assert_eq!(full.style.top_margin, 26);
+    assert_eq!(full.style.font.as_deref(), Some("Iosevka"));
+    assert_eq!(full.style.font_size.as_deref(), Some("10pt"));
+    assert!(full.do_not_disturb);
+    assert_eq!(full.timeout, 4000);
+    assert_eq!(full.max_toasts, 2);
+    assert_eq!(full.position, ToastPosition::BottomLeft);
+    assert!(full.warnings.is_empty(), "{:?}", full.warnings);
+
+    // `#:style-css` names a file beside the configuration, and its contents
+    // are what the surfaces are painted with.
+    assert_eq!(
+        full.style_css,
+        Some(directory.path().join("style.css")),
+        "a relative stylesheet is relative to the file that named it"
+    );
+    assert_eq!(
+        full.style.css.as_deref(),
+        Some(".chime-panel { padding: 20px; }\n")
+    );
+
+    // A file that says nothing is today's defaults: no key at all, not even an
+    // import of the language.
+    let silent = write(directory.path(), "silent.scm", ";; nothing yet\n");
+
+    assert_eq!(
+        settings::load(&silent).expect("a silent file is the defaults"),
+        Settings::default()
+    );
+
+    // A file that names one field leaves every other field alone, and `#f`
+    // means "unset" rather than "off".
+    let partial = write(
+        directory.path(),
+        "partial.scm",
+        "(use-modules (chime config)) (chime! #:radius 4 #:foreground #f)",
+    );
+    let partial = settings::load(&partial).expect("a partial configuration is read");
+
+    assert_eq!(partial.style.radius, 4);
+    assert_eq!(partial.style.foreground.as_deref(), Some("#f2f0eb"));
+    assert_eq!(partial.style.background.as_deref(), Some("#181b22"));
+    assert_eq!(partial.timeout, DEFAULT_TIMEOUT_MS);
+    assert_eq!(partial.max_toasts, DEFAULT_MAX_TOASTS);
+    assert_eq!(partial.position, ToastPosition::TopRight);
+
+    // A key the language does not know is ignored, because a newer
+    // configuration must still load here.
+    let extended = write(
+        directory.path(),
+        "extended.scm",
+        "(use-modules (chime config)) (chime! #:accent \"#fabd2f\" #:future-field 1)",
+    );
+    let extended = settings::load(&extended).expect("an unknown keyword is ignored");
+
+    assert_eq!(extended.style.accent.as_deref(), Some("#fabd2f"));
+
+    // A value that cannot be used is a warning, not a failed read.
+    let unusable = write(
+        directory.path(),
+        "unusable.scm",
+        "(use-modules (chime config)) (chime! #:position 'middle #:radius \"wide\")",
+    );
+    let unusable = settings::load(&unusable).expect("a wrong value does not fail the read");
+
+    assert_eq!(unusable.position, ToastPosition::TopRight);
+    assert_eq!(unusable.style.radius, Style::default().radius);
+    assert_eq!(unusable.warnings.len(), 2);
+
+    // A file that raises is an error the caller reports: the daemon then keeps
+    // what it has.
+    let broken = write(
+        directory.path(),
+        "broken.scm",
+        "(use-modules (chime config)) (chime! #:max-toasts",
+    );
+
+    assert!(settings::load(&broken).is_err());
+
+    // A missing file is the defaults, not an error.
+    assert_eq!(
+        settings::load(&directory.path().join("absent.scm"))
+            .expect("a missing file is the defaults"),
+        Settings::default()
+    );
+
+    // The same three cases through the program itself, with no display: this
+    // is what a script or a bug report runs.
+    let binary = env!("CARGO_BIN_EXE_chime");
+
+    let full_run = Command::new(binary)
+        .args(["--print-config", "--config"])
+        .arg(&config)
+        .output()
+        .expect("run chime --print-config");
+    let printed = String::from_utf8_lossy(&full_run.stdout).into_owned();
+
+    assert!(
+        full_run.status.success(),
+        "a full file prints its settings: {}",
+        String::from_utf8_lossy(&full_run.stderr)
+    );
+    assert!(printed.starts_with(&format!("chime {VERSION} settings\n")));
+    assert!(printed.contains(&format!("config: {}\n", config.display())));
+    assert!(printed.contains(&format!(
+        "style-css: {}\n",
+        directory.path().join("style.css").display()
+    )));
+    assert!(printed.contains("foreground: #ebdbb2\n"));
+    assert!(printed.contains("radius: 18\n"));
+    assert!(printed.contains("do-not-disturb: true\n"));
+    assert!(printed.contains("timeout: 4000\n"));
+    assert!(printed.contains("max-toasts: 2\n"));
+    assert!(printed.contains("position: bottom-left\n"));
+
+    let missing_run = Command::new(binary)
+        .args(["--print-config", "--config"])
+        .arg(directory.path().join("absent.scm"))
+        .output()
+        .expect("run chime --print-config on a missing file");
+    let printed = String::from_utf8_lossy(&missing_run.stdout).into_owned();
+
+    assert!(missing_run.status.success());
+    assert!(printed.contains("foreground: #f2f0eb\n"));
+    assert!(printed.contains(&format!("timeout: {DEFAULT_TIMEOUT_MS}\n")));
+    assert!(printed.contains(&format!("max-toasts: {DEFAULT_MAX_TOASTS}\n")));
+    assert!(printed.contains("position: top-right\n"));
+
+    let broken_run = Command::new(binary)
+        .args(["--print-config", "--config"])
+        .arg(&broken)
+        .output()
+        .expect("run chime --print-config on a broken file");
+
+    assert_eq!(broken_run.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&broken_run.stderr).contains("could not read"),
+        "a broken file is reported"
+    );
+    // The defaults are still printed: they are what the daemon would use.
+    assert!(String::from_utf8_lossy(&broken_run.stdout).contains("position: top-right\n"));
+
+    // A command-line stylesheet beats the configured one, and still does when
+    // the configuration names its own.
+    let cli_css = directory.path().join("cli.css");
+
+    std::fs::write(&cli_css, ".chime-panel { padding: 2px; }\n").expect("write the CLI stylesheet");
+
+    let styled_run = Command::new(binary)
+        .args(["--print-config", "--style-css"])
+        .arg(&cli_css)
+        .args(["--config"])
+        .arg(&config)
+        .output()
+        .expect("run chime --print-config with a stylesheet");
+
+    assert!(styled_run.status.success());
+    assert!(
+        String::from_utf8_lossy(&styled_run.stdout)
+            .contains(&format!("style-css: {}\n", cli_css.display()))
+    );
+
+    println!("chime config: ok");
+}

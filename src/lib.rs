@@ -6,18 +6,23 @@
 //! A standalone notification service and centre.
 //!
 //! Chime owns `org.freedesktop.Notifications`, the history, grouping, the
-//! toast stack and the centre surface.  It takes its palette on the command
-//! line and has no dependency on a shell or a bar crate.
+//! toast stack and the centre surface.  It reads its own Scheme settings with
+//! libguile, and has no dependency on a shell or a bar crate.
 
 use gtk::prelude::*;
 use gtk4 as gtk;
 
 pub mod center;
 pub mod format;
+pub mod guile;
 pub mod notifications;
+pub mod settings;
 
 pub use center::NotificationCenter;
 pub use notifications::NotificationService;
+
+/// The version this build reports, to a client and to `--version`.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The small palette a notification surface needs.  It is deliberately not a
 /// bar record: Chime only paints its own windows.
@@ -43,12 +48,54 @@ impl Default for Style {
             accent: Some("#7aa2f7".to_owned()),
             border_color: None,
             radius: 14,
-            opacity: 0.96,
+            opacity: 1.0,
             top_margin: 12,
             font: None,
             font_size: None,
             css: None,
         }
+    }
+}
+
+/// Which corner of the output the toast stack is anchored to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ToastPosition {
+    #[default]
+    TopRight,
+    TopLeft,
+    BottomRight,
+    BottomLeft,
+}
+
+impl ToastPosition {
+    /// The four spellings a settings file may use.  A symbol and a string read
+    /// the same way, because `'top-right` and `"top-right"` are one decision.
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "top-right" | "top_right" | "topright" => Some(Self::TopRight),
+            "top-left" | "top_left" | "topleft" => Some(Self::TopLeft),
+            "bottom-right" | "bottom_right" | "bottomright" => Some(Self::BottomRight),
+            "bottom-left" | "bottom_left" | "bottomleft" => Some(Self::BottomLeft),
+            _ => None,
+        }
+    }
+
+    /// The canonical spelling, as `--print-config` writes it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::TopRight => "top-right",
+            Self::TopLeft => "top-left",
+            Self::BottomRight => "bottom-right",
+            Self::BottomLeft => "bottom-left",
+        }
+    }
+
+    pub fn is_top(self) -> bool {
+        matches!(self, Self::TopRight | Self::TopLeft)
+    }
+
+    pub fn is_right(self) -> bool {
+        matches!(self, Self::TopRight | Self::BottomRight)
     }
 }
 
@@ -78,11 +125,21 @@ pub fn css(widget_id: &str, style: &Style, root_class: &str, extra: Option<&str>
         .unwrap_or_default();
     let extra = extra.unwrap_or("");
 
+    // An opacity below one is the surface's own translucency, so it is applied
+    // to the card's colour: a compositor blurs a layer surface's whole
+    // geometry, and a see-through window would blur the wrong rectangle.
+    let opacity = style.opacity.clamp(0.0, 1.0);
+    let fill = if opacity < 1.0 {
+        format!("background-color: alpha({background}, {opacity:.3});")
+    } else {
+        format!("background-color: {background};")
+    };
+
     format!(
         "window#{widget_id} {{ background-color: transparent; }}\n\
          window#{widget_id} .{root_class} {{\n\
            color: {foreground};\n\
-           background-color: {background};\n\
+           {fill}\n\
            border: 1px solid {border};\n\
            border-radius: {radius}px;\n\
            {font}\n\
@@ -108,4 +165,49 @@ pub fn layer_shell_available() -> bool {
 /// Remove a GLib source by id.  A source that already fired is a no-op.
 pub(crate) fn remove_source(source: gtk::glib::SourceId) {
     source.remove();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Style, ToastPosition, css};
+
+    #[test]
+    fn a_position_reads_from_a_symbol_or_a_string() {
+        for (text, expected) in [
+            ("top-right", ToastPosition::TopRight),
+            ("top-left", ToastPosition::TopLeft),
+            ("bottom-right", ToastPosition::BottomRight),
+            ("bottom-left", ToastPosition::BottomLeft),
+        ] {
+            assert_eq!(ToastPosition::parse(text), Some(expected));
+            assert_eq!(expected.name(), text);
+        }
+
+        assert_eq!(ToastPosition::parse("middle"), None);
+    }
+
+    #[test]
+    fn the_default_style_paints_the_same_colours() {
+        let sheet = css(
+            "chime-notifications",
+            &Style::default(),
+            "chime-panel",
+            None,
+        );
+
+        assert!(sheet.contains("background-color: #181b22;"));
+        assert!(sheet.contains("border-radius: 14px;"));
+        assert!(sheet.contains("window#chime-notifications .chime-panel"));
+    }
+
+    #[test]
+    fn a_translucent_style_folds_opacity_into_the_colour() {
+        let style = Style {
+            opacity: 0.5,
+            ..Style::default()
+        };
+        let sheet = css("chime-panel", &style, "chime-panel", None);
+
+        assert!(sheet.contains("alpha(#181b22, 0.500)"));
+    }
 }

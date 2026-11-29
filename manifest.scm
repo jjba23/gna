@@ -6,6 +6,7 @@
              (gnu)
              (gnu packages)
              (gnu packages gtk)
+             (gnu packages guile)
              (gnu packages pkg-config)
              (gnu packages rust)
              (gnu packages commencement))
@@ -20,5 +21,6 @@
        gtk
        gtk4-layer-shell
        wayland
+       guile-3.0
        coreutils
        util-linux))

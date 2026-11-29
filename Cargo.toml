@@ -1,6 +1,11 @@
+# chime -- a notification daemon for the desktop
+#
+# SPDX-License-Identifier: MIT
+# Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
 [package]
 name = "chime"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"
@@ -18,6 +23,17 @@ path = "src/main.rs"
 [dependencies]
 gtk4 = { version = "0.11.5", features = ["v4_18"] }
 gtk4-layer-shell = "0.8.1"
+libc = "0.2"
 
 [build-dependencies]
 pkg-config = "0.3"
+
+[dev-dependencies]
+tempfile = "3"
+
+# Guile is global and thread-affine, so this test binary has its own main
+# instead of libtest's worker threads.
+[[test]]
+name = "config"
+path = "tests/config.rs"
+harness = false

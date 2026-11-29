@@ -10,11 +10,12 @@
   gtk4,
   gtk4-layer-shell,
   wayland,
+  guile_3_0,
 }:
 
 rustPlatform.buildRustPackage (finalAttrs: {
   pname = "chime";
-  version = "0.1.1";
+  version = "0.2.0";
 
   src = lib.cleanSourceWith {
     src = ./.;
@@ -31,16 +32,40 @@ rustPlatform.buildRustPackage (finalAttrs: {
   cargoLock.lockFile = ./Cargo.lock;
 
   nativeBuildInputs = [ pkg-config ];
-  buildInputs = [ gtk4 gtk4-layer-shell wayland ];
+  buildInputs = [
+    gtk4
+    gtk4-layer-shell
+    wayland
+    guile_3_0
+  ];
 
   doCheck = true;
 
   checkPhase = ''
     runHook preCheck
+
     export HOME=$TMPDIR
     export XDG_RUNTIME_DIR=$TMPDIR
+
     cargo test --locked
+
     runHook postCheck
+  '';
+
+  installPhase = ''
+    runHook preInstall
+
+    install -Dm755 target/release/chime $out/bin/chime
+
+    # The settings language, installed where `scheme_paths` looks for it.
+    install -d $out/share/guile/site/3.0
+    cp -R scheme/chime $out/share/guile/site/3.0/chime
+
+    install -Dm644 README.org $out/share/doc/chime/README.org
+    install -Dm644 NEWS.org $out/share/doc/chime/NEWS.org
+    install -Dm644 LICENSE $out/share/licenses/chime/LICENSE
+
+    runHook postInstall
   '';
 
   meta = with lib; {

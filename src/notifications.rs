@@ -179,13 +179,16 @@ impl Default for NotificationRequest {
     }
 }
 
-impl From<NotificationRequest> for Notification {
-    fn from(request: NotificationRequest) -> Self {
+impl Notification {
+    /// The stored notification a request asks for.  `default_timeout` is what
+    /// the daemon answers when the client sends `-1` ("you decide"), which is
+    /// the one value a settings file may choose.
+    pub fn from_request(request: NotificationRequest, default_timeout: i32) -> Self {
         let expire_timeout = if request.expire_timeout < 0 {
             if request.urgency >= 2 {
                 0
             } else {
-                DEFAULT_TIMEOUT_MS
+                default_timeout
             }
         } else {
             request.expire_timeout
@@ -211,15 +214,32 @@ impl From<NotificationRequest> for Notification {
 
 /// The oldest-first notification store.  It has no bus and no clock of its own;
 /// a request carries its timestamp, and replacing an id preserves that id.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct NotificationStore {
     notifications: Vec<Notification>,
     next_id: u32,
+    default_timeout: i32,
+}
+
+impl Default for NotificationStore {
+    fn default() -> Self {
+        Self {
+            notifications: Vec::new(),
+            next_id: 0,
+            default_timeout: DEFAULT_TIMEOUT_MS,
+        }
+    }
 }
 
 impl NotificationStore {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// How long a toast lives when a request asks the daemon to decide.  Zero
+    /// means "until it is dismissed".
+    pub fn set_default_timeout(&mut self, timeout_ms: i32) {
+        self.default_timeout = timeout_ms.max(0);
     }
 
     pub fn len(&self) -> usize {
@@ -244,7 +264,7 @@ impl NotificationStore {
     /// stored notification updates it in place, keeping the existing id; a
     /// missing id creates a new notification.  This is the C `Notify` rule.
     pub fn notify(&mut self, request: NotificationRequest) -> u32 {
-        let incoming = Notification::from(request.clone());
+        let incoming = Notification::from_request(request.clone(), self.default_timeout);
 
         if request.replaces_id != 0
             && let Some(index) = self
@@ -460,6 +480,15 @@ impl NotificationService {
 
     pub fn count(&self) -> usize {
         self.inner.borrow().store.len()
+    }
+
+    /// Set how long a toast lives when a client leaves the decision to the
+    /// daemon.  A negative value would mean "you decide" again, so it is read
+    /// as zero: the toast stays until it is dismissed.
+    pub fn set_default_timeout(&self, timeout_ms: i64) {
+        let timeout = timeout_ms.clamp(0, i64::from(i32::MAX)) as i32;
+
+        self.inner.borrow_mut().store.set_default_timeout(timeout);
     }
 
     pub fn snapshot(&self) -> Vec<Notification> {

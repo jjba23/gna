@@ -30,10 +30,12 @@ use crate::format;
 use crate::notifications::{
     Notification, NotificationEvent, NotificationEventSubscription, NotificationService,
 };
-use crate::{css, widget_id};
+use crate::settings::Settings;
+use crate::{ToastPosition, css, widget_id};
 
 pub const PANEL_WIDTH: i32 = 380;
 pub const TOAST_WIDTH: i32 = 380;
+/// How many toasts the corner shows when a settings file does not say.
 pub const TOAST_LIMIT: usize = 5;
 const SURFACE_MARGIN: i32 = 8;
 
@@ -163,9 +165,21 @@ pub fn body_markup(body: &str) -> Option<String> {
 
 /// The newest-first ids the toast stack is showing.  Posting an id that is
 /// already present moves it to the front; the oldest id falls off at the limit.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+/// The limit is the settings file's `#:max-toasts`, so a reload may shrink the
+/// stack and report what no longer fits.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToastQueue {
     ids: Vec<u32>,
+    limit: usize,
+}
+
+impl Default for ToastQueue {
+    fn default() -> Self {
+        Self {
+            ids: Vec::new(),
+            limit: TOAST_LIMIT,
+        }
+    }
 }
 
 impl ToastQueue {
@@ -181,12 +195,29 @@ impl ToastQueue {
         self.ids.is_empty()
     }
 
+    pub fn limit(&self) -> usize {
+        self.limit
+    }
+
+    /// Set the limit and answer the ids that no longer fit, oldest first.  A
+    /// limit of zero would mean a stack that can never be shown, so the
+    /// smallest limit is one.
+    pub fn set_limit(&mut self, limit: usize) -> Vec<u32> {
+        self.limit = limit.max(1);
+
+        if self.ids.len() > self.limit {
+            self.ids.split_off(self.limit)
+        } else {
+            Vec::new()
+        }
+    }
+
     /// Add a notification and return the id that no longer fits, if any.
     pub fn posted(&mut self, id: u32) -> Option<u32> {
         self.ids.retain(|candidate| *candidate != id);
         self.ids.insert(0, id);
 
-        if self.ids.len() > TOAST_LIMIT {
+        if self.ids.len() > self.limit {
             self.ids.pop()
         } else {
             None
@@ -233,13 +264,17 @@ struct State {
     css: Option<gtk::CssProvider>,
     events: Option<NotificationEventSubscription>,
     updating_dnd: bool,
+    position: ToastPosition,
+    /// Whether the windows have become layer surfaces yet: until they have,
+    /// anchoring and margins would only produce warnings.
+    layered: bool,
 }
 
 impl NotificationCenter {
     pub fn new(
         application: &gtk::Application,
         service: &NotificationService,
-        style: &Style,
+        settings: &Settings,
     ) -> Self {
         let panel_window = surface_window(application, "notifications", "chime notifications");
         let panel = gtk::Box::new(gtk::Orientation::Vertical, 8);
@@ -307,11 +342,13 @@ impl NotificationCenter {
             css: None,
             events: None,
             updating_dnd: false,
+            position: ToastPosition::default(),
+            layered: false,
         }));
         let center = Self { inner };
 
-        center.install_style(style);
-        center.configure_surfaces(style);
+        center.apply_settings(settings);
+        center.configure_surfaces(&settings.style);
         center.connect_controls();
         center.sync();
 
@@ -380,31 +417,80 @@ impl NotificationCenter {
         self.inner.borrow().panel_window.is_visible()
     }
 
-    pub fn set_style(&self, style: &Style) {
-        self.install_style(style);
+    /// Apply everything a settings file decided that the centre owns: the
+    /// palette and stylesheet, where the stack sits, and how many notices it
+    /// may hold.  This is what a save of the settings file runs, so the daemon
+    /// never has to be restarted to change how it looks.
+    pub fn apply_settings(&self, settings: &Settings) {
+        self.install_style(&settings.style);
 
-        if crate::layer_shell_available() {
-            self.inner
-                .borrow()
-                .toast_window
-                .set_margin(Edge::Top, toast_top_margin(style));
+        let dropped = {
+            let mut state = self.inner.borrow_mut();
+
+            state.position = settings.position;
+
+            state.toasts.set_limit(settings.max_toasts)
+        };
+
+        for id in dropped {
+            self.cancel_timer(id);
         }
+
+        self.apply_toast_placement(&settings.style);
+        self.rebuild_toasts();
 
         let state = self.inner.borrow();
 
         state.panel.queue_draw();
         state.toast_stack.queue_draw();
+        state.toast_window.queue_draw();
+    }
+
+    /// Anchor the toast stack where the settings say it goes.  A top stack
+    /// starts below a top bar, which is what `#:top-margin` is; a bottom one
+    /// only needs the screen margin.  Before the surface is a layer surface
+    /// there is nothing to anchor, so this is a no-op until then.
+    fn apply_toast_placement(&self, style: &Style) {
+        let (layered, position, toast) = {
+            let state = self.inner.borrow();
+
+            (state.layered, state.position, state.toast_window.clone())
+        };
+
+        if !layered {
+            return;
+        }
+
+        let top = position.is_top();
+        let right = position.is_right();
+        let bar_margin = if top {
+            toast_top_margin(style)
+        } else {
+            SURFACE_MARGIN
+        };
+
+        toast.set_anchor(Edge::Top, top);
+        toast.set_anchor(Edge::Bottom, !top);
+        toast.set_anchor(Edge::Left, !right);
+        toast.set_anchor(Edge::Right, right);
+        toast.set_margin(Edge::Top, if top { bar_margin } else { SURFACE_MARGIN });
+        toast.set_margin(Edge::Bottom, if top { SURFACE_MARGIN } else { bar_margin });
+        toast.set_margin(Edge::Left, SURFACE_MARGIN);
+        toast.set_margin(Edge::Right, SURFACE_MARGIN);
     }
 
     fn configure_surfaces(&self, style: &Style) {
-        let state = self.inner.borrow();
-        let panel = &state.panel_window;
-        let toast = &state.toast_window;
+        let (panel, toast) = {
+            let state = self.inner.borrow();
+
+            (state.panel_window.clone(), state.toast_window.clone())
+        };
+        let layered = crate::layer_shell_available();
 
         panel.set_resizable(true);
         toast.set_resizable(true);
 
-        if crate::layer_shell_available() {
+        if layered {
             panel.init_layer_shell();
             panel.set_namespace(Some("chime-notifications"));
             panel.set_layer(Layer::Overlay);
@@ -421,12 +507,6 @@ impl NotificationCenter {
             toast.init_layer_shell();
             toast.set_namespace(Some("chime-toasts"));
             toast.set_layer(Layer::Overlay);
-            toast.set_anchor(Edge::Top, true);
-            toast.set_anchor(Edge::Right, true);
-            toast.set_margin(Edge::Top, toast_top_margin(style));
-            toast.set_margin(Edge::Right, SURFACE_MARGIN);
-            toast.set_margin(Edge::Bottom, SURFACE_MARGIN);
-            toast.set_margin(Edge::Left, SURFACE_MARGIN);
             toast.set_exclusive_zone(0);
             toast.set_keyboard_mode(KeyboardMode::None);
         } else {
@@ -434,7 +514,11 @@ impl NotificationCenter {
             toast.set_default_size(TOAST_WIDTH, 240);
         }
 
-        if crate::layer_shell_available() {
+        // From here on the toast window may be anchored and margined.
+        self.inner.borrow_mut().layered = layered;
+        self.apply_toast_placement(style);
+
+        if layered {
             let height = gtk::gdk::Display::default()
                 .and_then(|display| {
                     display
@@ -738,13 +822,14 @@ impl NotificationCenter {
     }
 
     fn rebuild_toasts(&self) {
-        let (queue, stack, window) = {
+        let (queue, stack, window, position) = {
             let state = self.inner.borrow();
 
             (
                 state.toasts.clone(),
                 state.toast_stack.clone(),
                 state.toast_window.clone(),
+                state.position,
             )
         };
         let snapshot = self.inner.borrow().service.snapshot();
@@ -756,7 +841,15 @@ impl NotificationCenter {
             stack.remove(&child);
         }
 
-        for id in &ids {
+        // The newest notice is the one nearest the screen's edge, so a stack
+        // anchored to the bottom is drawn in the other order.
+        let ordered: Vec<u32> = if position.is_top() {
+            ids.clone()
+        } else {
+            ids.iter().rev().copied().collect()
+        };
+
+        for id in &ordered {
             if let Some(notification) = snapshot.iter().find(|notification| notification.id == *id)
             {
                 stack.append(&self.build_card(notification, true));

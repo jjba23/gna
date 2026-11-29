@@ -1,0 +1,545 @@
+// chime -- a notification daemon for the desktop
+//
+// SPDX-License-Identifier: MIT
+// Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+//! Chime's own settings: a Scheme file read by this program.
+//!
+//! A daemon that a shell starts can be handed flags; a daemon that the session
+//! starts reads its own Scheme.  This module is that second path, and it needs
+//! no other program: libguile evaluates `$XDG_CONFIG_HOME/chime/settings.scm`
+//! (or `--config PATH`), `(chime config)` builds the alist, and this module
+//! turns it into the types the service and the centre already use.
+//!
+//! A missing settings file is not an error: it is today's defaults.  A file
+//! that raises is reported, and the daemon keeps what it has.  A key this
+//! build does not know is ignored, and `#f` means "unset", so a file that
+//! names one field leaves every other field at its default.
+
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+
+use crate::guile::{self, Guile, SchemeValue};
+use crate::{Style, ToastPosition, VERSION};
+
+/// How long a toast lives when a client leaves the decision to the daemon,
+/// in milliseconds.  This is the protocol's `-1`, and the value Chime has
+/// always answered.
+pub const DEFAULT_TIMEOUT_MS: i64 = 10_000;
+
+/// How many transient notices the corner shows at once.
+pub const DEFAULT_MAX_TOASTS: usize = 5;
+
+/// The most notices a settings file may ask for.
+const MAX_TOAST_LIMIT: usize = 64;
+
+/// What one Chime process runs with: the palette, the stylesheet, and the
+/// three decisions that used to be constants.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Settings {
+    /// The palette and material, exactly what a surface is painted with.  Its
+    /// `css` field holds the *contents* of [`Settings::style_css`].
+    pub style: Style,
+    /// The stylesheet file the settings named, when they named one.
+    pub style_css: Option<PathBuf>,
+    /// Whether the centre starts with do-not-disturb engaged.
+    pub do_not_disturb: bool,
+    /// A toast's lifetime when a client sends `-1`, in milliseconds.  Zero
+    /// means "until dismissed".
+    pub timeout: i64,
+    /// How many toasts the corner shows at once.
+    pub max_toasts: usize,
+    /// Which corner the toast stack is anchored to.
+    pub position: ToastPosition,
+    /// Values that were readable but unusable, and were therefore ignored.
+    pub warnings: Vec<String>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            style: Style::default(),
+            style_css: None,
+            do_not_disturb: false,
+            timeout: DEFAULT_TIMEOUT_MS,
+            max_toasts: DEFAULT_MAX_TOASTS,
+            position: ToastPosition::default(),
+            warnings: Vec::new(),
+        }
+    }
+}
+
+impl Settings {
+    /// The settings one alist from `(chime config)` describes.
+    ///
+    /// Every field starts at `Settings::default`, so a key that is absent, `#f`
+    /// or unknown leaves it alone.  A key that is present but unusable is
+    /// recorded in [`Settings::warnings`] and also left alone, because a typo
+    /// is worth reporting and not worth losing the rest of the file over.
+    pub fn from_alist(entries: &[(String, SchemeValue)]) -> Self {
+        let mut settings = Self::default();
+
+        for (key, value) in entries {
+            // `#f` is the language's "unset"; it is never a warning.
+            if *value == SchemeValue::Bool(false) {
+                continue;
+            }
+
+            match key.as_str() {
+                "style-css" => match text(value) {
+                    Some(path) => settings.style_css = Some(PathBuf::from(path)),
+                    None => settings.warn(key, "a path", value),
+                },
+                "foreground" => match text(value) {
+                    Some(text) => settings.style.foreground = Some(text),
+                    None => settings.warn(key, "a colour", value),
+                },
+                "background" => match text(value) {
+                    Some(text) => settings.style.background = Some(text),
+                    None => settings.warn(key, "a colour", value),
+                },
+                "accent" => match text(value) {
+                    Some(text) => settings.style.accent = Some(text),
+                    None => settings.warn(key, "a colour", value),
+                },
+                "border-color" => match text(value) {
+                    Some(text) => settings.style.border_color = Some(text),
+                    None => settings.warn(key, "a colour", value),
+                },
+                "radius" => match integer(value) {
+                    Some(radius) => settings.style.radius = clamp_i32(radius),
+                    None => settings.warn(key, "a whole number", value),
+                },
+                "opacity" => match number(value) {
+                    Some(opacity) => settings.style.opacity = opacity.clamp(0.0, 1.0),
+                    None => settings.warn(key, "a number", value),
+                },
+                "top-margin" => match integer(value) {
+                    Some(margin) => settings.style.top_margin = clamp_i32(margin),
+                    None => settings.warn(key, "a whole number", value),
+                },
+                "font" => match text(value) {
+                    Some(text) => settings.style.font = Some(text),
+                    None => settings.warn(key, "a font family", value),
+                },
+                "font-size" => match text(value) {
+                    Some(text) => settings.style.font_size = Some(text),
+                    None => settings.warn(key, "a font size", value),
+                },
+                "do-not-disturb?" => match flag(value) {
+                    Some(flag) => settings.do_not_disturb = flag,
+                    None => settings.warn(key, "#t or #f", value),
+                },
+                "timeout" => match integer(value) {
+                    Some(timeout) => settings.timeout = timeout.clamp(0, i64::from(i32::MAX)),
+                    None => settings.warn(key, "milliseconds", value),
+                },
+                "max-toasts" => match integer(value) {
+                    Some(limit) => {
+                        settings.max_toasts =
+                            (limit.max(1) as u64).min(MAX_TOAST_LIMIT as u64) as usize;
+                    }
+                    None => settings.warn(key, "a whole number", value),
+                },
+                "position" => match text(value).as_deref().and_then(ToastPosition::parse) {
+                    Some(position) => settings.position = position,
+                    None => settings.warn(
+                        key,
+                        "top-right, top-left, bottom-right or bottom-left",
+                        value,
+                    ),
+                },
+                // A key this build does not know is the file's business, not an
+                // error: a newer configuration must still load.
+                _ => {}
+            }
+        }
+
+        settings
+    }
+
+    /// Read the stylesheet [`Settings::style_css`] names into `style.css`.
+    ///
+    /// A relative path is relative to the settings file, not to the working
+    /// directory: a configuration and its stylesheet travel together.
+    fn resolve_style_css(&mut self, config: &Path) {
+        let Some(path) = self.style_css.clone() else {
+            self.style.css = None;
+
+            return;
+        };
+        let path = if path.is_absolute() {
+            path
+        } else {
+            config
+                .parent()
+                .map(|directory| directory.join(&path))
+                .unwrap_or(path)
+        };
+
+        match std::fs::read_to_string(&path) {
+            Ok(css) => {
+                self.style_css = Some(path);
+                self.style.css = Some(css);
+            }
+            Err(error) => {
+                self.style.css = None;
+                self.warnings
+                    .push(format!("could not read {}: {error}", path.display()));
+                self.style_css = Some(path);
+            }
+        }
+    }
+
+    /// Replace the stylesheet, path and contents both.  A `--style-css` on the
+    /// command line is applied this way, on every load, so it keeps beating the
+    /// configured one.
+    pub fn set_style_css(&mut self, path: PathBuf, css: String) {
+        self.style_css = Some(path);
+        self.style.css = Some(css);
+    }
+
+    /// The settings as `--print-config` writes them: one key per line, in the
+    /// order a settings file would read them, with `-` for "unset".
+    pub fn render(&self, config: &Path) -> String {
+        let show = |value: &Option<String>| value.clone().unwrap_or_else(|| "-".to_owned());
+
+        format!(
+            "chime {VERSION} settings\n\
+             config: {}\n\
+             style-css: {}\n\
+             foreground: {}\n\
+             background: {}\n\
+             accent: {}\n\
+             border-color: {}\n\
+             radius: {}\n\
+             opacity: {}\n\
+             top-margin: {}\n\
+             font: {}\n\
+             font-size: {}\n\
+             do-not-disturb: {}\n\
+             timeout: {}\n\
+             max-toasts: {}\n\
+             position: {}\n",
+            config.display(),
+            self.style_css
+                .as_ref()
+                .map(|path| path.display().to_string())
+                .unwrap_or_else(|| "-".to_owned()),
+            show(&self.style.foreground),
+            show(&self.style.background),
+            show(&self.style.accent),
+            show(&self.style.border_color),
+            self.style.radius,
+            self.style.opacity,
+            self.style.top_margin,
+            show(&self.style.font),
+            show(&self.style.font_size),
+            self.do_not_disturb,
+            self.timeout,
+            self.max_toasts,
+            self.position.name(),
+        )
+    }
+
+    fn warn(&mut self, key: &str, expected: &str, value: &SchemeValue) {
+        self.warnings.push(format!(
+            "'{key}' wants {expected}; using the default instead of {}",
+            render_value(value)
+        ));
+    }
+}
+
+fn text(value: &SchemeValue) -> Option<String> {
+    match value {
+        SchemeValue::Text(text) | SchemeValue::Symbol(text) => Some(text.clone()),
+        _ => None,
+    }
+}
+
+fn integer(value: &SchemeValue) -> Option<i64> {
+    match value {
+        SchemeValue::Integer(number) => Some(*number),
+        SchemeValue::Number(number) if number.is_finite() => Some(number.round() as i64),
+        _ => None,
+    }
+}
+
+fn number(value: &SchemeValue) -> Option<f64> {
+    match value {
+        SchemeValue::Integer(number) => Some(*number as f64),
+        SchemeValue::Number(number) if number.is_finite() => Some(*number),
+        _ => None,
+    }
+}
+
+fn flag(value: &SchemeValue) -> Option<bool> {
+    match value {
+        SchemeValue::Bool(flag) => Some(*flag),
+        _ => None,
+    }
+}
+
+fn clamp_i32(value: i64) -> i32 {
+    value.clamp(0, i64::from(i32::MAX)) as i32
+}
+
+/// How a value reads in a warning, so the message quotes the file.
+fn render_value(value: &SchemeValue) -> String {
+    match value {
+        SchemeValue::Bool(flag) => (if *flag { "#t" } else { "#f" }).to_owned(),
+        SchemeValue::Integer(number) => number.to_string(),
+        SchemeValue::Number(number) => number.to_string(),
+        SchemeValue::Text(text) => format!("\"{text}\""),
+        SchemeValue::Symbol(symbol) => format!("'{symbol}"),
+        SchemeValue::List(_) => "(a list)".to_owned(),
+        SchemeValue::Alist(_) => "(an alist)".to_owned(),
+        SchemeValue::Other => "(an unsupported value)".to_owned(),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The runtime
+// ---------------------------------------------------------------------------
+
+/// Guile is global and thread-affine, so the process keeps exactly one runtime
+/// and reuses it: every reload evaluates into the same interpreter.
+enum Slot {
+    Unstarted,
+    Ready(Guile),
+    Failed(String),
+}
+
+thread_local! {
+    static RUNTIME: RefCell<Slot> = const { RefCell::new(Slot::Unstarted) };
+}
+
+/// Start Guile once, with `(chime config)` on its load path.  Later calls are
+/// no-ops, including the failed one: a runtime that did not start is not worth
+/// starting twice.
+pub fn install() -> Result<(), String> {
+    RUNTIME.with(|slot| {
+        let mut slot = slot.borrow_mut();
+
+        if matches!(*slot, Slot::Unstarted) {
+            *slot = match Guile::init(&scheme_paths()) {
+                Ok(guile) => Slot::Ready(guile),
+                Err(error) => Slot::Failed(format!("could not start Guile: {error}")),
+            };
+        }
+
+        match &*slot {
+            Slot::Ready(_) => Ok(()),
+            Slot::Failed(message) => Err(message.clone()),
+            Slot::Unstarted => Err("Guile was not started".to_owned()),
+        }
+    })
+}
+
+/// Read `config` and return the settings it describes.
+///
+/// A file that does not exist is the defaults, not a failure.  A file that
+/// raises, or that answers something other than an alist, is a failure the
+/// caller reports while it keeps whatever it was using.
+pub fn load(config: &Path) -> Result<Settings, String> {
+    if !config.is_file() {
+        return Ok(Settings::default());
+    }
+
+    install()?;
+
+    RUNTIME.with(|slot| {
+        let slot = slot.borrow();
+        let Slot::Ready(guile) = &*slot else {
+            return Err("Guile is not running".to_owned());
+        };
+
+        guile
+            .load(config)
+            .map_err(|error| format!("could not read {}: {error}", config.display()))?;
+
+        let value = guile.settings().map_err(|error| {
+            format!(
+                "could not read the settings {} describe: {error}",
+                config.display()
+            )
+        })?;
+        let entries = match value {
+            SchemeValue::Alist(entries) => entries,
+            // `(chime-settings)` answers `'()` before anything was configured,
+            // and an empty alist reads the same way: the defaults.
+            SchemeValue::List(items) if items.is_empty() => Vec::new(),
+            other => {
+                return Err(format!(
+                    "(chime-settings) answered {} instead of an alist",
+                    guile::describe(&other)
+                ));
+            }
+        };
+
+        let mut settings = Settings::from_alist(&entries);
+
+        settings.resolve_style_css(config);
+
+        Ok(settings)
+    })
+}
+
+/// The settings file a daemon reads when no path is given.
+pub fn default_config_path() -> PathBuf {
+    config_directory().join("chime/settings.scm")
+}
+
+/// `$XDG_CONFIG_HOME`, or `~/.config` when it is unset.
+pub fn config_directory() -> PathBuf {
+    if let Some(directory) = std::env::var_os("XDG_CONFIG_HOME").filter(|value| !value.is_empty()) {
+        return PathBuf::from(directory);
+    }
+
+    if let Some(home) = std::env::var_os("HOME").filter(|value| !value.is_empty()) {
+        return PathBuf::from(home).join(".config");
+    }
+
+    PathBuf::from(".")
+}
+
+/// The directories `(chime config)` may live in, most specific first.
+///
+/// Only paths the user or the installer chose: a packaged daemon must not load
+/// whatever happens to sit beside the caller, so the working directory is never
+/// a candidate.
+pub fn scheme_paths() -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+
+    if let Some(directory) = std::env::var_os("CHIME_SCHEME_DIR").filter(|value| !value.is_empty())
+    {
+        candidates.push(PathBuf::from(directory));
+    }
+
+    if let Ok(executable) = std::env::current_exe()
+        && let Some(bin) = executable.parent()
+        && let Some(prefix) = bin.parent()
+    {
+        candidates.push(prefix.join("share/guile/site/3.0"));
+    }
+
+    // A development build finds the checkout's own Scheme, which is where the
+    // language is written; a packaged build never has this path.
+    #[cfg(debug_assertions)]
+    candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scheme"));
+
+    candidates.push(PathBuf::from("/usr/share/guile/site/3.0"));
+
+    let mut paths = Vec::new();
+
+    for candidate in candidates {
+        let directory = std::fs::canonicalize(&candidate).unwrap_or(candidate);
+
+        if directory.is_dir() && !paths.contains(&directory) {
+            paths.push(directory);
+        }
+    }
+
+    paths
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_default_config_path_is_under_the_config_directory() {
+        let path = default_config_path();
+
+        assert!(path.ends_with("chime/settings.scm"));
+    }
+
+    #[test]
+    fn the_defaults_are_todays_behaviour() {
+        let settings = Settings::default();
+
+        assert_eq!(settings.style.foreground.as_deref(), Some("#f2f0eb"));
+        assert_eq!(settings.style.background.as_deref(), Some("#181b22"));
+        assert_eq!(settings.style.accent.as_deref(), Some("#7aa2f7"));
+        assert_eq!(settings.style.border_color, None);
+        assert_eq!(settings.style.radius, 14);
+        assert_eq!(settings.style.opacity, 1.0);
+        assert_eq!(settings.style.top_margin, 12);
+        assert_eq!(settings.style.font, None);
+        assert_eq!(settings.style.css, None);
+        assert_eq!(settings.style_css, None);
+        assert!(!settings.do_not_disturb);
+        assert_eq!(settings.timeout, DEFAULT_TIMEOUT_MS);
+        assert_eq!(settings.max_toasts, DEFAULT_MAX_TOASTS);
+        assert_eq!(settings.position, ToastPosition::TopRight);
+        assert!(settings.warnings.is_empty());
+    }
+
+    #[test]
+    fn the_scheme_paths_never_include_the_working_directory() {
+        for path in scheme_paths() {
+            assert!(path.is_absolute(), "{} is relative", path.display());
+        }
+    }
+
+    #[test]
+    fn an_empty_alist_is_the_defaults() {
+        assert_eq!(Settings::from_alist(&[]), Settings::default());
+    }
+
+    #[test]
+    fn a_key_that_is_false_leaves_the_default() {
+        let entries = vec![
+            ("foreground".to_owned(), SchemeValue::Bool(false)),
+            ("max-toasts".to_owned(), SchemeValue::Integer(3)),
+        ];
+        let settings = Settings::from_alist(&entries);
+
+        assert_eq!(settings.style.foreground.as_deref(), Some("#f2f0eb"));
+        assert_eq!(settings.max_toasts, 3);
+    }
+
+    #[test]
+    fn an_unknown_key_is_ignored() {
+        let entries = vec![("future-field".to_owned(), SchemeValue::Integer(1))];
+        let settings = Settings::from_alist(&entries);
+
+        assert_eq!(settings, Settings::default());
+    }
+
+    #[test]
+    fn a_wrong_value_is_a_warning_and_not_a_failure() {
+        let entries = vec![
+            (
+                "position".to_owned(),
+                SchemeValue::Symbol("middle".to_owned()),
+            ),
+            ("radius".to_owned(), SchemeValue::Text("big".to_owned())),
+            ("accent".to_owned(), SchemeValue::Text("#ff0000".to_owned())),
+        ];
+        let settings = Settings::from_alist(&entries);
+
+        assert_eq!(settings.position, ToastPosition::TopRight);
+        assert_eq!(settings.style.radius, 14);
+        assert_eq!(settings.style.accent.as_deref(), Some("#ff0000"));
+        assert_eq!(settings.warnings.len(), 2);
+        assert!(settings.warnings[0].contains("'position'"));
+        assert!(settings.warnings[1].contains("'radius'"));
+    }
+
+    #[test]
+    fn limits_are_clamped_to_something_drawable() {
+        let entries = vec![
+            ("max-toasts".to_owned(), SchemeValue::Integer(0)),
+            ("timeout".to_owned(), SchemeValue::Integer(-5)),
+            ("opacity".to_owned(), SchemeValue::Number(4.0)),
+            ("radius".to_owned(), SchemeValue::Integer(-3)),
+        ];
+        let settings = Settings::from_alist(&entries);
+
+        assert_eq!(settings.max_toasts, 1);
+        assert_eq!(settings.timeout, 0);
+        assert_eq!(settings.style.opacity, 1.0);
+        assert_eq!(settings.style.radius, 0);
+    }
+}
