@@ -1,3 +1,14 @@
+gna (0.3.1-1) unstable; urgency=medium
+
+  * New upstream release: packaging for six distributions.
+  * packaging/ carries a debhelper source package, an xbps-src template, a
+    PKGBUILD and an RPM spec, and all four stage the tree scripts/install.sh
+    produces, beside the Guix and Nix recipes that were already here.
+  * scripts/distro-build.sh builds each recipe in that distribution's
+    container and smoke-tests the installed binary.
+
+ -- Josep Bigorra <jjbigorra@gmail.com>  Sun, 29 Nov 2026 14:05:00 +0100
+
 gna (0.3.0-1) unstable; urgency=medium
 
   * Initial packaging.  The package installs the daemon, the (gna config)

@@ -16,7 +16,7 @@
 #
 
 Name:           gna
-Version:        0.3.0
+Version:        0.3.1
 Release:        0
 Summary:        Notification daemon and centre in Rust, GTK4 and GNU Guile Scheme
 License:        MIT
@@ -91,6 +91,12 @@ scripts/install.sh --prefix /usr --destdir %{buildroot} --no-build
 %{_datadir}/guile/site/3.0/gna
 
 %changelog
+* Sun Nov 29 2026 Josep Bigorra <jjbigorra@gmail.com> - 0.3.1
+- New upstream release: packaging for six distributions
+- packaging/ carries the debhelper source package, the xbps-src template, the
+  PKGBUILD and this spec, and all four stage the tree scripts/install.sh
+  produces
+- scripts/distro-build.sh builds each recipe in its distribution's container
 * Sun Nov 29 2026 Josep Bigorra <jjbigorra@gmail.com> - 0.3.0
 - Initial package: the daemon, the (gna config) settings language and the
   notification centre, staged by scripts/install.sh

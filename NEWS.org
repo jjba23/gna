@@ -4,6 +4,27 @@
 All notable changes to Gná. Changes are listed per release, and within each
 release under what was added, changed or verified.
 
+** v0.3.1 (2026-11-29)
+
+*** Packaging
+
+- *Six distributions, four recipes, one installer.*  =packaging/= now carries a
+  debhelper source package, an =xbps-src= template, a =PKGBUILD= and an RPM
+  spec, beside the =guix.scm= and =default.nix= recipes that were already here.
+  All four call =scripts/install.sh=, which stages the binary, the Scheme
+  modules and the documentation under one prefix, so a distribution package, a
+  build from source and a store build cannot disagree about where =(gna config)=
+  lives.
+
+*** Verified
+
+- *A container per distribution.*  =scripts/distro-build.sh= runs each recipe in
+  that distribution's own image -- Debian, Ubuntu, Fedora, openSUSE, Arch Linux
+  and Void Linux -- installs the package the way the distribution installs one,
+  and asks the installed binary its headless checks.  A wrong dependency name,
+  or a Scheme module left out of a package, fails there instead of on a user's
+  machine.
+
 ** v0.3.0 (2026-11-29) — Gná
 
 Gná is the new name of this project; the daemon is the same one, now with its
