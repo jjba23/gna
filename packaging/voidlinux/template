@@ -15,7 +15,7 @@
 # checksum of the archive that would contain it, so it stays empty until the
 # release that ships this directory is tagged.
 pkgname=gna
-version=0.3.1
+version=0.3.2
 revision=1
 build_style=cargo
 hostmakedepends="pkg-config"

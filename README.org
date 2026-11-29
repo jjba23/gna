@@ -12,7 +12,7 @@ configuration with libguile, so there is no settings file in someone else's
 format and no shell in the loop.
 
 [[https://img.shields.io/badge/license-MIT-4a9e5c.svg]]
-[[https://img.shields.io/badge/version-0.3.1-2b7489.svg]]
+[[https://img.shields.io/badge/version-0.3.2-2b7489.svg]]
 [[https://img.shields.io/badge/rust-1.92%2B-dea584.svg]]
 [[https://img.shields.io/badge/GTK-4.18-4a86cf.svg]]
 [[https://img.shields.io/badge/Guile-3.0-e8b64a.svg]]
@@ -229,10 +229,10 @@ sudo apt install build-essential cargo rustc pkg-config libgtk-4-dev \
                  libgtk4-layer-shell-dev guile-3.0-dev libwayland-dev
 
 ln -s packaging/debian debian
-dpkg-buildpackage -b -uc -us       # -> ../gna_0.3.1-1_amd64.deb
+dpkg-buildpackage -b -uc -us       # -> ../gna_0.3.2-1_amd64.deb
 rm debian
 
-sudo apt install ../gna_0.3.1-1_amd64.deb
+sudo apt install ../gna_0.3.2-1_amd64.deb
 #+end_src
 
 The package recommends =dbus-user-session=, because a notification daemon
@@ -305,8 +305,8 @@ source directory:
 #+begin_src sh
 topdir=$(mktemp -d)
 mkdir -p "$topdir/SOURCES"
-git archive --format=tar.gz --prefix=gna-0.3.1/ \
-    -o "$topdir/SOURCES/gna-0.3.1.tar.gz" HEAD
+git archive --format=tar.gz --prefix=gna-0.3.2/ \
+    -o "$topdir/SOURCES/gna-0.3.2.tar.gz" HEAD
 rpmbuild -bb --define "_topdir $topdir" packaging/opensuse/gna.spec
 #+end_src
 
@@ -431,7 +431,7 @@ Usage: gna [OPTIONS]
 | =--print-config= | Print the resolved settings and exit          | No display, no bus, no GTK               |
 | =--style-css FILE= | Append this stylesheet                      | Beats =#:style-css= in the file          |
 | =-h=, =--help=   | The help text above                           |                                          |
-| =-V=, =--version= | =gna 0.3.1=                                  |                                          |
+| =-V=, =--version= | =gna 0.3.2=                                  |                                          |
 
 Exit codes: =0= on success; =2= on a usage error, and also for
 =--print-config= when the settings file raises (the defaults are printed and the
@@ -579,7 +579,7 @@ needs no display:
 
 #+begin_src sh
 $ gna --print-config --config ./settings.scm
-gna 0.3.1 settings
+gna 0.3.2 settings
 config: ./settings.scm
 style-css: ./style.css
 foreground: #ebdbb2
