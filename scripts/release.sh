@@ -77,6 +77,9 @@ update_version() {
   sed -i "s/^version=.*/version=${version}/" packaging/voidlinux/template
   sed -i "s/^pkgver=.*/pkgver=${version}/" packaging/arch/PKGBUILD
   sed -i "s/^Version:.*/Version:        ${version}/" packaging/opensuse/gna.spec
+  # Cargo.lock records the published version of this crate, and --locked
+  # refuses a stale one: refresh it here so the release tag builds.
+  cargo update --workspace --offline --quiet
 }
 
 verify() {
