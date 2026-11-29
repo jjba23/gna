@@ -1,0 +1,13 @@
+gna (0.3.0-1) unstable; urgency=medium
+
+  * Initial packaging.  The package installs the daemon, the (gna config)
+    settings language, the README, the NEWS, the logo and the licence.
+  * Gná claims org.freedesktop.Notifications but is not declared to conflict
+    with another notification daemon: which program owns that name is decided
+    by the session, and Gná reports the conflict instead of taking the name
+    from a daemon that already answered.
+  * The Debian recipe, the xbps-src template, guix.scm and default.nix stage
+    the same tree, so the settings language is found beside the binary in
+    every install.
+
+ -- Josep Bigorra <jjbigorra@gmail.com>  Sun, 29 Nov 2026 13:14:00 +0100

@@ -1,0 +1,34 @@
+#!/usr/bin/make -f
+# gna -- notification daemon and centre for GTK4 desktops
+#
+# SPDX-License-Identifier: MIT
+# Copyright © Josep Bigorra <jjbigorra@gmail.com>
+#
+# Cargo.toml asks for Rust 1.92 (edition 2024), which is newer than the rustc
+# in bookworm: build this package where cargo and rustc can satisfy
+# rust-version, from backports or from a toolchain installed beside the
+# distribution's own.  `cargo build' fetches crates.io; a hermetic build vendors
+# the registry first (cargo vendor, plus a .cargo/config.toml source
+# replacement) and adds --offline to the three cargo commands below.
+#
+# The package deliberately does not depend on, conflict with or replace another
+# notification daemon: which program owns org.freedesktop.Notifications is a
+# session decision, and Gná's own settings decide whether it starts as the
+# session's daemon at all.
+
+%:
+	dh $@
+
+override_dh_auto_build:
+	cargo build --release --locked --bin gna
+
+override_dh_auto_test:
+	cargo test --locked
+
+# scripts/install.sh stages the binary, the (gna config) settings language, the
+# documents and the logo -- the same tree the Guix and Nix recipes install.
+override_dh_auto_install:
+	scripts/install.sh --prefix=/usr --destdir=$(CURDIR)/debian/gna --no-build
+
+override_dh_auto_clean:
+	cargo clean

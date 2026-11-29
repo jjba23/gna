@@ -15,8 +15,9 @@ Usage:
   scripts/release.sh verify
   scripts/release.sh publish
 
-check       Verify that Cargo.toml, default.nix and guix.scm agree on VERSION.
-set-version Update all three manifests to VERSION.
+check       Verify that Cargo.toml, default.nix, guix.scm and the four
+            distribution recipes agree on VERSION.
+set-version Update every manifest to VERSION.
 verify      Run fmt, clippy and the test suite.
 publish     Verify, create and push the tag, build a tarball/checksum, and
             create the GitHub release.
@@ -28,6 +29,9 @@ die() { printf 'release: %s\n' "$*" >&2; exit 1; }
 cargo_version() { sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1; }
 nix_version() { sed -n 's/^  version = "\([^"]*\)";/\1/p' default.nix | head -n 1; }
 guix_version() { sed -n 's/^    (version "\([^"]*\)")/\1/p' guix.scm | head -n 1; }
+void_version() { sed -n 's/^version=\([^ ]*\)$/\1/p' packaging/voidlinux/template | head -n 1; }
+arch_version() { sed -n 's/^pkgver=\(.*\)$/\1/p' packaging/arch/PKGBUILD | head -n 1; }
+spec_version() { sed -n 's/^Version:[[:space:]]*\(.*\)$/\1/p' packaging/opensuse/gna.spec | head -n 1; }
 # The project's name is the crate's, not the checkout directory's: a clone may
 # be named anything at all and the tarball still says gna-0.3.0.
 package_name() { sed -n 's/^name = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1; }
@@ -43,6 +47,19 @@ check_version() {
   [[ "$actual" == "$expected" ]] || die "default.nix is '$actual', expected '$expected'"
   actual=$(guix_version)
   [[ "$actual" == "$expected" ]] || die "guix.scm is '$actual', expected '$expected'"
+  # The distribution recipes name the release they build in their own syntax, so
+  # each one is another place the release has to agree.  The xbps-src checksum
+  # is filled when the template is copied into void-packages, the Arch sum when
+  # `updpkgsums' runs -- not here.
+  actual=$(void_version)
+  [[ "$actual" == "$expected" ]] ||
+    die "packaging/voidlinux/template is '$actual', expected '$expected'"
+  actual=$(arch_version)
+  [[ "$actual" == "$expected" ]] ||
+    die "packaging/arch/PKGBUILD is '$actual', expected '$expected'"
+  actual=$(spec_version)
+  [[ "$actual" == "$expected" ]] ||
+    die "packaging/opensuse/gna.spec is '$actual', expected '$expected'"
 }
 
 check_clean() { [[ -z "$(git status --porcelain)" ]] || die "the worktree is not clean"; }
@@ -57,6 +74,9 @@ update_version() {
   sed -i "0,/^version = \"[^\"]*\"/s//version = \"${version}\"/" Cargo.toml
   sed -i "s/^  version = \"[^\"]*\";/  version = \"${version}\";/" default.nix
   sed -i "s/^    (version \"[^\"]*\")/    (version \"${version}\")/" guix.scm
+  sed -i "s/^version=.*/version=${version}/" packaging/voidlinux/template
+  sed -i "s/^pkgver=.*/pkgver=${version}/" packaging/arch/PKGBUILD
+  sed -i "s/^Version:.*/Version:        ${version}/" packaging/opensuse/gna.spec
 }
 
 verify() {

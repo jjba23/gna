@@ -1,0 +1,41 @@
+# Template file for 'gna'
+#
+# SPDX-License-Identifier: MIT
+# Copyright © Josep Bigorra <jjbigorra@gmail.com>
+#
+# Gná is a notification daemon and centre that owns the D-Bus name
+# org.freedesktop.Notifications.  It needs the session bus, not systemd, so it
+# runs unchanged on Void: start it from the compositor's own startup file, and
+# make sure no other notification daemon (dunst, mako, a desktop shell's own)
+# claims that name before it.  Gná reports the conflict instead of fighting for
+# the name.
+#
+# Copy this file to void-packages/srcpkgs/gna/template, fill the checksum with
+# `xgensum -i gna`, then `./xbps-src pkg gna`.  A template cannot hold the
+# checksum of the archive that would contain it, so it stays empty until the
+# release that ships this directory is tagged.
+pkgname=gna
+version=0.3.0
+revision=1
+build_style=cargo
+hostmakedepends="pkg-config"
+makedepends="gtk4-devel gtk4-layer-shell-devel guile-devel wayland-devel"
+depends="gtk4 gtk4-layer-shell guile hicolor-icon-theme"
+short_desc="Notification daemon and centre in Rust, GTK4 and GNU Guile Scheme"
+maintainer="Josep Bigorra <jjbigorra@gmail.com>"
+license="MIT"
+homepage="https://github.com/jjba23/gna"
+changelog="https://raw.githubusercontent.com/jjba23/gna/trunk/NEWS.org"
+distfiles="${homepage}/archive/refs/tags/v${version}.tar.gz"
+checksum=
+
+do_install() {
+	# scripts/install.sh stages the binary, the (gna config) settings
+	# language, the documents and the logo: the same tree the Guix and Nix
+	# recipes install.  The cargo build style compiles into
+	# target/$RUST_TARGET/release, and --binary names that binary so nothing
+	# is compiled twice.  The documents and the licence arrive with it, so
+	# vdoc and vlicense would only copy the same bytes.
+	scripts/install.sh --prefix=/usr --destdir="${DESTDIR}" \
+		--binary="target/${RUST_TARGET}/release/${pkgname}"
+}

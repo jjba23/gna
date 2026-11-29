@@ -1,0 +1,31 @@
+Source: gna
+Section: x11
+Priority: optional
+Maintainer: Josep Bigorra <jjbigorra@gmail.com>
+Build-Depends: debhelper-compat (= 13),
+               cargo,
+               rustc,
+               pkg-config,
+               libgtk-4-dev,
+               libgtk4-layer-shell-dev,
+               guile-3.0-dev,
+               libwayland-dev,
+               libglib2.0-dev
+Standards-Version: 4.6.2
+Homepage: https://github.com/jjba23/gna
+Rules-Requires-Root: no
+
+Package: gna
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}, guile-3.0
+Recommends: dbus-user-session
+Description: notification daemon and centre for GTK4 desktops
+ Gná owns org.freedesktop.Notifications: it draws the transient toasts, stores
+ the history, groups it by application and opens a notification centre, all on
+ GTK4 layer-shell surfaces.
+ .
+ Its behaviour -- the corner, the timeout, the grouping rules, the stylesheet --
+ is described in a GNU Guile Scheme settings file that Gná evaluates itself with
+ libguile.  It belongs to no shell, bar or desktop environment: it is one
+ program that needs a session bus, and it reports rather than fights when
+ another daemon already holds the notification name.

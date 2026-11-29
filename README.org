@@ -146,6 +146,10 @@ sudo apt install build-essential pkg-config cargo libgtk-4-dev \
 # Fedora
 sudo dnf install cargo gtk4-devel gtk4-layer-shell-devel guile30-devel \
      pkgconf-pkg-config
+
+# Void Linux
+sudo xbps-install gtk4-devel gtk4-layer-shell-devel guile-devel wayland-devel \
+     rust pkg-config
 #+end_src
 
 * Installation
@@ -175,6 +179,25 @@ With the binary in =~/.local/bin=, Gná finds the module at
 variable needed.  If you keep the two elsewhere, point =GNA_SCHEME_DIR= at the
 directory that *contains* =gna/=.
 
+** With the installer
+
+=scripts/install.sh= builds the daemon and stages it with the settings
+language, the README, the NEWS, the logo and the licence — the same tree the
+package recipes install:
+
+#+begin_src sh
+scripts/install.sh --prefix ~/.local         # build (release) and install
+sudo scripts/install.sh --prefix /usr/local  # system-wide
+scripts/install.sh --prefix=/usr --destdir=/tmp/stage --no-build
+#+end_src
+
+| Flag             | What it does                                                |
+|------------------+-------------------------------------------------------------|
+| =--prefix DIR=   | install under =DIR= (default: =/usr/local=)                  |
+| =--destdir DIR=  | stage under =DIR=, as the Debian and Void recipes do         |
+| =--binary PATH=  | install this =gna= instead of building one                   |
+| =--no-build=     | install the =target/release/gna= that is already built       |
+
 ** Guix
 
 The checkout builds itself with Guix, against the pinned channel set in
@@ -194,6 +217,146 @@ The Nix package installs the binary to =bin/gna=, the language to
 =share/guile/site/3.0/gna=, the documents to =share/doc/gna= and the logo
 beside them.  =meta.mainProgram= is set, so the built package runs as =gna=
 without a wrapper.
+
+** Debian and Ubuntu
+
+=packaging/debian= is a debhelper source package over the same tree.  dpkg
+expects its rules in =./debian=, so the build links that directory into the root
+for as long as it takes:
+
+#+begin_src sh
+sudo apt install build-essential cargo rustc pkg-config libgtk-4-dev \
+                 libgtk4-layer-shell-dev guile-3.0-dev libwayland-dev
+
+ln -s packaging/debian debian
+dpkg-buildpackage -b -uc -us       # -> ../gna_0.3.0-1_amd64.deb
+rm debian
+
+sudo apt install ../gna_0.3.0-1_amd64.deb
+#+end_src
+
+The package recommends =dbus-user-session=, because a notification daemon
+without a session bus is a program nobody can reach.  It does not declare a
+conflict with another notification daemon, though: which program owns
+=org.freedesktop.Notifications= is a session decision, and Gná reports the
+conflict it finds rather than taking a name another daemon already answers on.
+
+As with any Rust package here, two build-time caveats apply: the crate needs
+Rust 1.92 (edition 2024), and =cargo build= wants the crates.io registry, which
+a hermetic builder reaches only after =cargo vendor= and a
+=.cargo/config.toml= source replacement (then add =--offline= to the cargo
+commands in =packaging/debian/rules=).
+
+** Void Linux
+
+=packaging/voidlinux/template= is the =xbps-src= recipe.  Void has no systemd,
+and Gná does not want one: it needs the session bus and a layer-shell
+compositor, both of which Void provides without a service manager.
+
+#+begin_src sh
+cp packaging/voidlinux/template ~/void-packages/srcpkgs/gna/template
+cd ~/void-packages
+xgensum -i gna             # writes the checksum of the release tarball
+./xbps-src pkg gna
+xi -f gna                  # as root
+#+end_src
+
+Start the daemon from the compositor's own startup file, the same way the
+section [[*Making it your daemon][Making it your daemon]] shows for sway and
+Hyprland:
+
+#+begin_src sh
+# sway
+exec gna
+# Hyprland
+exec-once = gna
+#+end_src
+
+A =systemd --user= unit is optional on Void, where =elogind= can run one, but
+nothing in Gná requires it.  On a machine where another notification daemon
+(=dunst=, =mako=, or a desktop shell's own) already holds
+=org.freedesktop.Notifications=, remove that one first: two daemons cannot both
+be the session's notification service.
+
+** Arch Linux
+
+=packaging/arch/PKGBUILD= builds the same tree with the same installer.  Copy it
+to a scratch directory first: =makepkg= writes =src/=, =pkg/= and the package
+beside the PKGBUILD.
+
+#+begin_src sh
+mkdir -p /tmp/gna-arch && cp packaging/arch/PKGBUILD /tmp/gna-arch/
+cd /tmp/gna-arch
+updpkgsums          # fills the checksum of the release tarball
+makepkg -si         # build, then install with pacman
+#+end_src
+
+The PKGBUILD declares no conflict with another notification daemon, for the
+reason the Void section gives: which program owns the notification name is the
+session's decision.  Starting Gná still belongs to the compositor's startup file
+or a user unit — the package writes neither.
+
+** openSUSE and Fedora (an RPM)
+
+=packaging/opensuse/gna.spec= is a plain RPM spec, with the rpmlint filters and
+the OBS =_service= beside it.  Locally, =rpmbuild= wants the archive in its own
+source directory:
+
+#+begin_src sh
+topdir=$(mktemp -d)
+mkdir -p "$topdir/SOURCES"
+git archive --format=tar.gz --prefix=gna-0.3.0/ \
+    -o "$topdir/SOURCES/gna-0.3.0.tar.gz" HEAD
+rpmbuild -bb --define "_topdir $topdir" packaging/opensuse/gna.spec
+#+end_src
+
+On the [[https://build.opensuse.org][Open Build Service]] the =_service= does
+that step from the =trunk= tag, so nothing has to be packed by hand.  The spec
+is portable to Fedora — the build requirements are all =pkgconfig(...)= names —
+with the Fedora spellings of the same libraries, and it declares no =Conflicts=
+for the same reason the Arch recipe declares none.
+
+As everywhere else here, an OBS build has no network: a build that would fetch
+crates.io vendors the registry first (the =cargo_vendor= service) and adds
+=--offline=.
+
+** Testing the packages on each distribution
+
+=scripts/distro-build.sh= builds every recipe in its own distribution, in a
+container, and installs the result the way that distribution installs one:
+
+#+begin_src sh
+scripts/distro-build.sh --list                 # debian ubuntu fedora opensuse arch void
+scripts/distro-build.sh                        # all six, one after another
+scripts/distro-build.sh --distro arch --distro debian
+#+end_src
+
+It needs =podman= or =docker= and nothing else: the toolchain, the build inputs
+and the runtime libraries are installed inside the image.  A run copies the
+working tree in -- not the tag -- so what is tested is what is about to be
+committed, and then:
+
+| Distribution    | What the run does                                                            |
+|-----------------+------------------------------------------------------------------------------|
+| Debian, Ubuntu  | =dpkg-buildpackage= from =packaging/debian=, then =apt install= of the result |
+| Fedora, openSUSE | =rpmbuild -bb= of =packaging/opensuse/gna.spec=, then the distro's install  |
+| Arch            | =makepkg= of =packaging/arch/PKGBUILD= as an unprivileged user, then =pacman -U= |
+| Void            | the template's own build and install steps, with the packages it declares    |
+
+The last step is always the same: the installed =gna= answers its headless
+checks -- =--version= and =--print-config= -- with no display
+and no compositor, which fails if the package did not carry its Scheme modules.
+Scheme modules.  Everything a run keeps is under =dist/containers/<distro>/=:
+the script that ran (=run.sh=), its log (=build.log=) and the package it built
+(=artifacts/=).
+
+#+begin_note
+Void is the one replay rather than a real =xbps-src= run: that needs a
+void-packages checkout of a gigabyte and a half, and a template gets the
+dependency names and the staging path wrong far more often than anything else.
+The run installs exactly the packages the template's =depends= names, so a wrong
+name fails here.
+#+end_note
 
 ** Verify the installation
 

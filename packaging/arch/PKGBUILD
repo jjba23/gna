@@ -1,0 +1,69 @@
+# gna -- a notification daemon and centre for GTK4 desktops
+#
+# SPDX-License-Identifier: MIT
+# Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+# Maintainer: Josep Bigorra <jjbigorra@gmail.com>
+pkgname=gna
+pkgver=0.3.0
+pkgrel=1
+pkgdesc="Notification daemon and centre in Rust, GTK4 and GNU Guile Scheme"
+arch=('x86_64' 'aarch64')
+url="https://github.com/jjba23/gna"
+license=('MIT')
+
+depends=(
+  'glib2'
+  'gtk4'
+  'gtk4-layer-shell'
+  'guile'
+  'hicolor-icon-theme'
+  'wayland'
+)
+
+makedepends=(
+  'cargo'
+  'pkgconf'
+  'rust'
+)
+
+# gna owns org.freedesktop.Notifications.  It deliberately does not depend on,
+# conflict with or replace another notification daemon: which program holds that
+# name is a session decision, and gna reports the conflict it finds instead of
+# taking the name from a daemon that already answered.
+optdepends=(
+  'libnotify: notify-send, to try the daemon without an application'
+)
+
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+# A tarball cannot carry the checksum of itself: run `updpkgsums' in this
+# directory once the release that ships this PKGBUILD is tagged, and commit what
+# it writes.  SKIP is a placeholder until then, not a policy.
+sha256sums=('SKIP')
+
+build() {
+  cd "$srcdir/$pkgname-$pkgver"
+
+  # `cargo build' fetches crates.io.  A hermetic build vendors the registry
+  # first (cargo vendor, plus a .cargo/config.toml source replacement) and adds
+  # --offline here.
+  cargo build --locked --release --bin gna
+}
+
+check() {
+  cd "$srcdir/$pkgname-$pkgver"
+
+  # The settings language and the store are tested without a display and
+  # without a bus.
+  cargo test --locked
+}
+
+package() {
+  cd "$srcdir/$pkgname-$pkgver"
+
+  # One installer for every recipe: scripts/install.sh stages the binary, the
+  # (gna config) settings language, the README, the NEWS, the logo and the
+  # licence.  It does not write a systemd unit or a D-Bus service file: gna is
+  # started from the session, and it takes the name when nothing else holds it.
+  scripts/install.sh --prefix /usr --destdir "$pkgdir" --no-build
+}

@@ -1,0 +1,86 @@
+#
+# spec file for package gna
+#
+# Copyright (c) 2026 SUSE LLC and contributors
+#
+# All modifications and additions to the file contributed by third parties
+# remain the property of their copyright owners, unless otherwise agreed
+# upon. The license for this file, and modifications and additions to the
+# file, is the same license as for the pristine package itself (unless the
+# license for the pristine package is not an Open Source License, in which
+# case the license is the MIT License). An "Open Source License" is a
+# license that conforms to the Open Source Definition (Version 1.9)
+# published by the Open Source Initiative.
+
+# Please submit bugfixes or comments via http://bugs.opensuse.org/
+#
+
+Name:           gna
+Version:        0.3.0
+Release:        0
+Summary:        Notification daemon and centre in Rust, GTK4 and GNU Guile Scheme
+License:        MIT
+URL:            https://github.com/jjba23/gna
+Source0:        %{name}-%{version}.tar.gz
+BuildRequires:  cargo
+BuildRequires:  gcc
+BuildRequires:  pkgconfig
+BuildRequires:  pkgconfig(glib-2.0)
+BuildRequires:  pkgconfig(gtk4)
+BuildRequires:  pkgconfig(gtk4-layer-shell-0)
+BuildRequires:  pkgconfig(guile-3.0)
+BuildRequires:  rust
+Requires:       gtk4
+Requires:       gtk4-layer-shell
+Requires:       guile
+Requires:       hicolor-icon-theme
+
+%description
+Gna owns org.freedesktop.Notifications: it draws the transient toasts, stores
+the history, groups it by application and opens a notification centre, all on
+GTK4 layer-shell surfaces.
+
+Its behaviour -- the corner, the timeout, the grouping rules, the stylesheet --
+is described in a GNU Guile Scheme settings file that Gna evaluates itself with
+libguile.  It belongs to no shell, bar or desktop environment: it is one
+program that needs a session bus, and it reports rather than fights when
+another daemon already holds the notification name.
+
+%prep
+%autosetup
+
+%build
+cd %{name}-%{version}
+
+# `cargo build' fetches crates.io, which an OBS build cannot reach: vendor the
+# registry (the cargo_vendor service, or cargo vendor plus a .cargo/config.toml
+# source replacement) and add --offline to this command and to %check.
+cargo build --release --locked --bin gna
+
+%check
+cd %{name}-%{version}
+
+cargo test --locked
+
+%install
+cd %{name}-%{version}
+
+# One installer for every recipe: scripts/install.sh stages the binary, the
+# (gna config) settings language, the documents, the logo and the licence.  It
+# writes no unit file and no D-Bus service file: starting Gna is the session's
+# decision, and so is which daemon holds the notification name.
+scripts/install.sh --prefix /usr --destdir %{buildroot} --no-build
+
+%files
+%license %{_datadir}/licenses/%{name}/LICENSE
+%{_datadir}/doc/%{name}
+%{_bindir}/gna
+%dir %{_datadir}/guile
+%dir %{_datadir}/guile/site
+%dir %{_datadir}/guile/site/3.0
+%{_datadir}/guile/site/3.0/gna
+
+%changelog
+* Sun Nov 29 2026 Josep Bigorra <jjbigorra@gmail.com> - 0.3.0
+- Initial package: the daemon, the (gna config) settings language and the
+  notification centre, staged by scripts/install.sh
