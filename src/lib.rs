@@ -15,6 +15,7 @@ use gtk4 as gtk;
 pub mod center;
 pub mod format;
 pub mod guile;
+pub mod history;
 pub mod notifications;
 pub mod settings;
 
@@ -103,8 +104,20 @@ pub fn widget_id(name: &str) -> String {
     format!("gna-{name}")
 }
 
-/// The generated stylesheet for one Gná surface.
-pub fn css(widget_id: &str, style: &Style, root_class: &str, extra: Option<&str>) -> String {
+/// The palette every generated rule and the hand-written sheet share, as the
+/// four names GTK resolves while parsing a stylesheet.
+pub fn css_tokens(style: &Style) -> String {
+    let (foreground, background, accent, border) = palette(style);
+
+    format!(
+        "@define-color gna_fg {foreground};\n\
+         @define-color gna_bg {background};\n\
+         @define-color gna_accent {accent};\n\
+         @define-color gna_border {border};\n"
+    )
+}
+
+fn palette(style: &Style) -> (&str, &str, &str, &str) {
     let foreground = style.foreground.as_deref().unwrap_or("#f2f0eb");
     let background = style.background.as_deref().unwrap_or("#181b22");
     let accent = style.accent.as_deref().unwrap_or("#7aa2f7");
@@ -112,6 +125,19 @@ pub fn css(widget_id: &str, style: &Style, root_class: &str, extra: Option<&str>
         .border_color
         .as_deref()
         .unwrap_or("rgba(255, 255, 255, 0.10)");
+
+    (foreground, background, accent, border)
+}
+
+/// The generated rules for one surface, without the named colours: the centre
+/// assembles its whole sheet once so a user stylesheet can come last.
+pub(crate) fn css_rules(
+    widget_id: &str,
+    style: &Style,
+    root_class: &str,
+    extra: Option<&str>,
+) -> String {
+    let (foreground, background, accent, border) = palette(style);
     let radius = style.radius.max(0);
     let font = style
         .font
@@ -140,6 +166,7 @@ pub fn css(widget_id: &str, style: &Style, root_class: &str, extra: Option<&str>
          window#{widget_id} .{root_class} {{\n\
            color: {foreground};\n\
            {fill}\n\
+           background-image: linear-gradient(155deg, alpha({accent}, 0.09), alpha({accent}, 0.0) 46%);\n\
            border: 1px solid {border};\n\
            border-radius: {radius}px;\n\
            {font}\n\
@@ -150,6 +177,15 @@ pub fn css(widget_id: &str, style: &Style, root_class: &str, extra: Option<&str>
          .gna-panel-button:hover {{ background: alpha({accent}, 0.18); }}\n\
          .gna-panel-button:checked {{ background: alpha({accent}, 0.28); }}\n\
          {extra}\n"
+    )
+}
+
+/// The generated stylesheet for one Gná surface.
+pub fn css(widget_id: &str, style: &Style, root_class: &str, extra: Option<&str>) -> String {
+    format!(
+        "{}{}",
+        css_tokens(style),
+        css_rules(widget_id, style, root_class, extra)
     )
 }
 
@@ -193,6 +229,8 @@ mod tests {
         assert!(sheet.contains("background-color: #181b22;"));
         assert!(sheet.contains("border-radius: 14px;"));
         assert!(sheet.contains("window#gna-notifications .gna-panel"));
+        assert!(sheet.contains("@define-color gna_accent #7aa2f7;"));
+        assert!(sheet.contains("linear-gradient(155deg, alpha(#7aa2f7, 0.09)"));
     }
 
     #[test]

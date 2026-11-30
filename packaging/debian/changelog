@@ -1,3 +1,12 @@
+gna (0.4.0-1) unstable; urgency=medium
+
+  * New upstream release: the notification centre keeps a private, restorable
+    history; search, application chips, folding groups, read state, inline
+    images and a centred empty state; transient notices are closed when their
+    corner is gone.
+
+ -- Josep Bigorra <jjbigorra@gmail.com>  Mon, 30 Nov 2026 16:00:00 +0100
+
 gna (0.3.4-1) unstable; urgency=medium
 
   * New upstream release: the badges are the crystal-glass set of ggg 2.4.0.

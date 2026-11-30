@@ -4,6 +4,102 @@
 All notable changes to Gná. Changes are listed per release, and within each
 release under what was added, changed or verified.
 
+** v0.4.0 (2026-11-30)
+
+*** Added
+
+- *A notification centre with a memory.*  Gná writes its history to
+  =$XDG_STATE_HOME/gna/history.ini=, restores it before the first toast of the
+  next start, keeps read state, and caps the file with =#:max-history= (default
+  200).  The file is versioned, written by rename, and owner-only.
+  =#:ephemeral? #t= turns the whole idea off and removes an existing file.
+
+- *Search, chips and folding groups.*  The centre searches app names, summaries
+  and bodies; application chips carry counts; groups fold away with a click, and
+  each has its own clear button.  While a filter is active the header says "N of
+  M notifications".  Clearing everything shows a bell and "You are all caught
+  up." rather than a blank pane.
+
+- *Read and unread.*  Notifications arrive unread, with a dot, an accent edge and
+  a count in the header.  Closing the centre marks them read, and that state is
+  part of the saved history.  Toasts are always new and never carry the mark.
+
+- *Pictures in notifications.*  =image-data= hints are decoded into an inline
+  texture, with =image-path= and the client icon as fallbacks, and the service
+  advertises =body-images=.  Oversized hints are rejected before they allocate.
+
+- *Toasts that wait.*  A timed toast shows its remaining lifetime as a thin
+  bar; hovering pauses the clock and leaving resumes it.  The track uses the
+  panel's palette and turns red for critical notices.
+
+*** Fixed
+
+- *A card press no longer fires when its buttons do.*  Clicking a close button or
+  an action button used to also invoke the notification's default action because
+  the whole card carried the click gesture.  The gesture now covers the reading
+  area and fires on release, so closing, =Open= and =Dismiss= each do one thing.
+
+- *The history file is private.*  It is created =0600= inside a =0700= =gna=
+  directory, and the directory is fixed on each save.
+
+- *Header icons no longer keep a focus patch after a mouse click,* and the empty
+  state no longer draws the missing-image fallback.
+
+- *Transient notices no longer touch disk.*  They were written to history and
+  counted against =#:max-history= even though the centre hid them.  They are now
+  excluded from the file, from retention, from unread counts and from restore.
+
+- *A transient notice that loses its corner is closed.*  One evicted by
+  =#:max-toasts=, cleared by opening the centre or by do-not-disturb, or posted
+  while the centre is already open used to remain in the store forever, and
+  =CloseNotification= still answered success for an id with no visible surface.
+  The service now closes it, so the id becomes unknown and a sticky transient
+  cannot grow the store without bound.
+
+- *A logout no longer loses the last notification.*  History saves are
+  synchronous on every store change instead of waiting behind a 400 ms debounce;
+  the shutdown path still writes once more.  An immediate SIGTERM preserves the
+  notification that was just posted.
+
+- *Closing an unknown id is an error, not a silent success.*  =CloseNotification=
+  on an id that is not in the store now returns
+  =org.freedesktop.Notifications.Error.UnknownNotification=.
+
+*** Changed
+
+- The centre's cards show relative times (=now=, =4m=, =Tue=) with the exact
+  timestamp in a tooltip instead of a fixed =HH:MM=, and a visible centre updates
+  those labels in place every 30 seconds.
+- The centre redraws with a calmer palette: softer surfaces, legible chips and
+  action buttons, a quieter search focus border, and a rounded lifetime track.
+- The header count follows the filter, so a search never claims to be showing the
+  whole feed.
+- The empty state is centred in the panel's body rather than sitting just below
+  the chips, so a cleared centre looks composed at any window height.
+- Search waits for a 120 ms pause instead of rebuilding the feed on every
+  keystroke, and closing the centre no longer rebuilds the hidden cards a second
+  time on the way out.
+
+*** Verified
+
+- A private D-Bus session on Xvfb drove the real windows through XTest: search,
+  application chips, group collapse, read-on-close, do-not-disturb suppression,
+  clear-all, hover pause and resume, inline and file images, and the
+  =ActionInvoked=/=NotificationClosed= signals for close, default and =later=.
+- The harness restored a six-notification history after a daemon restart, checked
+  that an ephemeral configuration removes and never writes the file, and checked
+  the =0600=/=0700= modes.  =GetCapabilities= returned =body-images=.
+- A lifecycle run posted a transient and a persistent notice, found only the
+  persistent one on disk, then killed the daemon with SIGTERM immediately after
+  another =Notify= and found that last notice in history.  =CloseNotification= on
+  id 999 returned the expected D-Bus error.
+- A second lifecycle run with =#:max-toasts= checked that a transient displaced
+  by lowering the limit at runtime, one evicted by a newer toast, one cleared by
+  opening the centre, one posted while the centre was open, and one suppressed
+  by do-not-disturb all became unknown ids and left no history.
+- =cargo fmt --all --check=, =cargo clippy --all-targets --locked -- -D warnings=
+  and =cargo test --locked= (43 tests) pass.
+
 ** v0.3.4 (2026-11-30)
 
 *** Changed

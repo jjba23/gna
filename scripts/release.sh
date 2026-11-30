@@ -30,6 +30,10 @@ cargo_version() { sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1;
 nix_version() { sed -n 's/^  version = "\([^"]*\)";/\1/p' default.nix | head -n 1; }
 guix_version() { sed -n 's/^    (version "\([^"]*\)")/\1/p' guix.scm | head -n 1; }
 void_version() { sed -n 's/^version=\([^ ]*\)$/\1/p' packaging/voidlinux/template | head -n 1; }
+debian_version() {
+  sed -n '1s/^[^(]*(\([^)]*\)).*/\1/p' packaging/debian/changelog |
+    sed 's/-[0-9A-Za-z.+~]*$//' | head -n 1
+}
 arch_version() { sed -n 's/^pkgver=\(.*\)$/\1/p' packaging/arch/PKGBUILD | head -n 1; }
 spec_version() { sed -n 's/^Version:[[:space:]]*\(.*\)$/\1/p' packaging/opensuse/gna.spec | head -n 1; }
 # The project's name is the crate's, not the checkout directory's: a clone may
@@ -54,6 +58,9 @@ check_version() {
   actual=$(void_version)
   [[ "$actual" == "$expected" ]] ||
     die "packaging/voidlinux/template is '$actual', expected '$expected'"
+  actual=$(debian_version)
+  [[ "$actual" == "$expected" ]] ||
+    die "packaging/debian/changelog is '$actual', expected '$expected'"
   actual=$(arch_version)
   [[ "$actual" == "$expected" ]] ||
     die "packaging/arch/PKGBUILD is '$actual', expected '$expected'"

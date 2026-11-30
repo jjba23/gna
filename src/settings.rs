@@ -22,6 +22,8 @@ use std::path::{Path, PathBuf};
 use crate::guile::{self, Guile, SchemeValue};
 use crate::{Style, ToastPosition, VERSION};
 
+pub use crate::notifications::{DEFAULT_MAX_HISTORY, MAX_HISTORY_LIMIT};
+
 /// How long a toast lives when a client leaves the decision to the daemon,
 /// in milliseconds.  This is the protocol's `-1`, and the value Gná has
 /// always answered.
@@ -49,6 +51,10 @@ pub struct Settings {
     pub timeout: i64,
     /// How many toasts the corner shows at once.
     pub max_toasts: usize,
+    /// How many notifications the store keeps, oldest dropping first.
+    pub max_history: usize,
+    /// Whether the history is written to disk and read at startup.
+    pub persist: bool,
     /// Which corner the toast stack is anchored to.
     pub position: ToastPosition,
     /// Values that were readable but unusable, and were therefore ignored.
@@ -63,6 +69,8 @@ impl Default for Settings {
             do_not_disturb: false,
             timeout: DEFAULT_TIMEOUT_MS,
             max_toasts: DEFAULT_MAX_TOASTS,
+            max_history: DEFAULT_MAX_HISTORY,
+            persist: true,
             position: ToastPosition::default(),
             warnings: Vec::new(),
         }
@@ -140,6 +148,20 @@ impl Settings {
                             (limit.max(1) as u64).min(MAX_TOAST_LIMIT as u64) as usize;
                     }
                     None => settings.warn(key, "a whole number", value),
+                },
+                "max-history" => match integer(value) {
+                    Some(limit) => {
+                        settings.max_history =
+                            (limit.max(1) as u64).min(MAX_HISTORY_LIMIT as u64) as usize;
+                    }
+                    None => settings.warn(key, "a whole number", value),
+                },
+                // `#f` already means "unset" in this language, so persistence
+                // is described by its absence rather than by a positive flag
+                // that could never be turned off.
+                "ephemeral?" => match flag(value) {
+                    Some(flag) => settings.persist = !flag,
+                    None => settings.warn(key, "#t or #f", value),
                 },
                 "position" => match text(value).as_deref().and_then(ToastPosition::parse) {
                     Some(position) => settings.position = position,
@@ -220,6 +242,9 @@ impl Settings {
              do-not-disturb: {}\n\
              timeout: {}\n\
              max-toasts: {}\n\
+             max-history: {}\n\
+             persist: {}\n\
+             history-file: {}\n\
              position: {}\n",
             config.display(),
             self.style_css
@@ -238,6 +263,13 @@ impl Settings {
             self.do_not_disturb,
             self.timeout,
             self.max_toasts,
+            self.max_history,
+            self.persist,
+            if self.persist {
+                history_path().display().to_string()
+            } else {
+                "-".to_owned()
+            },
             self.position.name(),
         )
     }
@@ -403,6 +435,26 @@ pub fn config_directory() -> PathBuf {
     PathBuf::from(".")
 }
 
+/// `$XDG_STATE_HOME`, or `~/.local/state` when it is unset.  Notification
+/// history is state, not configuration: it is written by the daemon, not by
+/// the user, and losing it must never cost a setting.
+pub fn state_directory() -> PathBuf {
+    if let Some(directory) = std::env::var_os("XDG_STATE_HOME").filter(|value| !value.is_empty()) {
+        return PathBuf::from(directory);
+    }
+
+    if let Some(home) = std::env::var_os("HOME").filter(|value| !value.is_empty()) {
+        return PathBuf::from(home).join(".local/state");
+    }
+
+    PathBuf::from(".")
+}
+
+/// Where the history lives unless `#:ephemeral?` is on.
+pub fn history_path() -> PathBuf {
+    state_directory().join("gna/history.ini")
+}
+
 /// The directories `(gna config)` may live in, most specific first.
 ///
 /// Only paths the user or the installer chose: a packaged daemon must not load
@@ -470,8 +522,37 @@ mod tests {
         assert!(!settings.do_not_disturb);
         assert_eq!(settings.timeout, DEFAULT_TIMEOUT_MS);
         assert_eq!(settings.max_toasts, DEFAULT_MAX_TOASTS);
+        assert_eq!(settings.max_history, DEFAULT_MAX_HISTORY);
+        assert!(settings.persist);
         assert_eq!(settings.position, ToastPosition::TopRight);
         assert!(settings.warnings.is_empty());
+    }
+
+    #[test]
+    fn the_history_path_is_under_the_state_directory() {
+        assert!(history_path().ends_with("gna/history.ini"));
+    }
+
+    #[test]
+    fn history_settings_are_read_and_clamped() {
+        let entries = vec![
+            ("max-history".to_owned(), SchemeValue::Integer(12)),
+            ("ephemeral?".to_owned(), SchemeValue::Bool(true)),
+        ];
+        let settings = Settings::from_alist(&entries);
+
+        assert_eq!(settings.max_history, 12);
+        assert!(!settings.persist);
+
+        let clamped = Settings::from_alist(&[
+            ("max-history".to_owned(), SchemeValue::Integer(0)),
+            ("ephemeral?".to_owned(), SchemeValue::Text("yes".to_owned())),
+        ]);
+
+        assert_eq!(clamped.max_history, 1);
+        assert!(clamped.persist, "an unusable value leaves the default");
+        assert_eq!(clamped.warnings.len(), 1);
+        assert!(clamped.warnings[0].contains("'ephemeral?'"));
     }
 
     #[test]

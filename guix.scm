@@ -20,7 +20,7 @@
 (define-public gna
   (package
     (name "gna")
-    (version "0.3.4")
+    (version "0.4.0")
     (source
      (local-file %source-dir
                  #:recursive? #t

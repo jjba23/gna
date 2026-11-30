@@ -5,10 +5,11 @@
 
 //! The notification service and its store, ported from `src/notifications.c`.
 //!
-//! Whelk owns `org.freedesktop.Notifications`: the same process that draws the
-//! bar decides how a notification is stored, grouped, and when it is allowed to
-//! interrupt.  The store is deliberately independent of D-Bus and GTK, so its
-//! replacement and timeout rules are testable without a session.
+//! Gná owns `org.freedesktop.Notifications`: the same process that draws the
+//! centre decides how a notification is stored, grouped, and when it is allowed
+//! to interrupt.  The store is deliberately independent of D-Bus and GTK, so its
+//! replacement, read state, history limit and timeout rules are testable without
+//! a session.
 //!
 //! The service exports the four methods a desktop-application expects
 //! (`Notify`, `CloseNotification`, `GetCapabilities`, `GetServerInformation`)
@@ -29,6 +30,24 @@ pub const BUS_NAME: &str = "org.freedesktop.Notifications";
 pub const OBJECT_PATH: &str = "/org/freedesktop/Notifications";
 pub const INTERFACE: &str = "org.freedesktop.Notifications";
 pub const DEFAULT_TIMEOUT_MS: i32 = 10_000;
+
+/// What the service tells clients it can render.  `body-images` is what makes
+/// clients send a picture in the hint instead of an icon name.
+pub const CAPABILITIES: &[&str] = &[
+    "body",
+    "body-markup",
+    "body-images",
+    "actions",
+    "icon-static",
+    "persistence",
+];
+
+/// How many notifications the store keeps when a settings file says nothing.
+pub const DEFAULT_MAX_HISTORY: usize = 200;
+
+/// The largest history a settings file may ask for.  Keeping the ceiling here,
+/// beside the store, means a restored file and a live store agree on the bound.
+pub const MAX_HISTORY_LIMIT: usize = 1_000;
 
 pub const CLOSED_EXPIRED: u32 = 1;
 pub const CLOSED_DISMISSED: u32 = 2;
@@ -85,8 +104,98 @@ pub struct Action {
     pub label: String,
 }
 
-/// One stored notification.  The timestamp is wall-clock microseconds, as in
-/// the C store, so a centre can show the local time later.
+/// The inline picture of the protocol's `image-data` hint: ARGB32 rows in
+/// network byte order.  The bytes stay as the client sent them; a texture is
+/// built only when a surface is actually drawing the notification, and the
+/// history file drops the pixels rather than persisting megabytes of icon.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImageData {
+    pub width: i32,
+    pub height: i32,
+    pub rowstride: i32,
+    pub has_alpha: bool,
+    pub channels: i32,
+    pub data: Vec<u8>,
+}
+
+impl ImageData {
+    /// The largest image Gná will decode, in either direction.
+    pub const MAX_EDGE: i32 = 2_048;
+    /// The largest pixel payload Gná will keep, so one client cannot fill the
+    /// daemon's memory with a single hint.
+    pub const MAX_BYTES: usize = 8 * 1024 * 1024;
+
+    /// Whether the hint is complete and within the bounds above.
+    pub fn is_valid(&self) -> bool {
+        let (width, height, channels, rowstride) =
+            (self.width, self.height, self.channels, self.rowstride);
+
+        if !(1..=Self::MAX_EDGE).contains(&width) || !(1..=Self::MAX_EDGE).contains(&height) {
+            return false;
+        }
+
+        if !matches!(channels, 3 | 4) {
+            return false;
+        }
+
+        let minimum_stride = width as i64 * channels as i64;
+        let needed = rowstride as i64 * height as i64;
+
+        rowstride as i64 >= minimum_stride
+            && self.data.len() as i64 >= needed
+            && self.data.len() <= Self::MAX_BYTES
+    }
+
+    /// The image as tightly packed RGBA8, the one layout a memory texture
+    /// takes, with the stride that layout has.  The hint stores ARGB in network
+    /// order (or RGB when it has three channels); both become RGBA here.
+    pub fn rgba(&self) -> Option<(Vec<u8>, usize)> {
+        if !self.is_valid() {
+            return None;
+        }
+
+        let width = self.width as usize;
+        let height = self.height as usize;
+        let channels = self.channels as usize;
+        let rowstride = self.rowstride as usize;
+        let stride = width * 4;
+        let mut pixels = vec![0; stride * height];
+
+        for row in 0..height {
+            let source_row = row * rowstride;
+            let target_row = row * stride;
+
+            for column in 0..width {
+                let source = source_row + column * channels;
+                let target = target_row + column * 4;
+
+                if channels == 4 {
+                    let alpha = if self.has_alpha {
+                        self.data[source]
+                    } else {
+                        255
+                    };
+
+                    pixels[target] = self.data[source + 1];
+                    pixels[target + 1] = self.data[source + 2];
+                    pixels[target + 2] = self.data[source + 3];
+                    pixels[target + 3] = alpha;
+                } else {
+                    pixels[target] = self.data[source];
+                    pixels[target + 1] = self.data[source + 1];
+                    pixels[target + 2] = self.data[source + 2];
+                    pixels[target + 3] = 255;
+                }
+            }
+        }
+
+        Some((pixels, stride))
+    }
+}
+
+/// One stored notification.  The timestamp is wall-clock microseconds, so a
+/// centre can show the local time later.  `read` is the centre's own state: a
+/// notification arrives unread and becomes read when the centre is closed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notification {
     pub id: u32,
@@ -96,9 +205,11 @@ pub struct Notification {
     pub body: String,
     pub desktop_entry: Option<String>,
     pub image_path: Option<String>,
+    pub image_data: Option<ImageData>,
     pub category: Option<String>,
     pub urgency: u8,
     pub transient: bool,
+    pub read: bool,
     pub timestamp_us: i64,
     pub expire_timeout: i32,
     pub actions: Vec<Action>,
@@ -106,8 +217,8 @@ pub struct Notification {
 
 impl Notification {
     /// The image the centre should try first: an explicit image path, then the
-    /// application's icon, then its desktop entry.  This is the C getter's
-    /// precedence.
+    /// application's icon, then its desktop entry.  An inline `image-data` has
+    /// no name, so [`Notification::inline_image`] is checked before this.
     pub fn icon(&self) -> &str {
         if let Some(path) = self.image_path.as_deref().filter(|value| !value.is_empty()) {
             return path;
@@ -118,6 +229,11 @@ impl Notification {
         }
 
         self.desktop_entry.as_deref().unwrap_or("")
+    }
+
+    /// The exact picture the client sent, when `image-data` was usable.
+    pub fn inline_image(&self) -> Option<&ImageData> {
+        self.image_data.as_ref()
     }
 
     pub fn action_count(&self) -> usize {
@@ -151,6 +267,7 @@ pub struct NotificationRequest {
     pub body: String,
     pub desktop_entry: Option<String>,
     pub image_path: Option<String>,
+    pub image_data: Option<ImageData>,
     pub category: Option<String>,
     pub urgency: u8,
     pub transient: bool,
@@ -169,6 +286,7 @@ impl Default for NotificationRequest {
             body: String::new(),
             desktop_entry: None,
             image_path: None,
+            image_data: None,
             category: None,
             urgency: 1,
             transient: false,
@@ -202,9 +320,11 @@ impl Notification {
             body: request.body,
             desktop_entry: request.desktop_entry,
             image_path: request.image_path,
+            image_data: request.image_data,
             category: request.category,
             urgency: request.urgency,
             transient: request.transient,
+            read: false,
             timestamp_us: request.timestamp_us,
             expire_timeout,
             actions: request.actions,
@@ -219,6 +339,7 @@ pub struct NotificationStore {
     notifications: Vec<Notification>,
     next_id: u32,
     default_timeout: i32,
+    max_history: usize,
 }
 
 impl Default for NotificationStore {
@@ -227,6 +348,7 @@ impl Default for NotificationStore {
             notifications: Vec::new(),
             next_id: 0,
             default_timeout: DEFAULT_TIMEOUT_MS,
+            max_history: DEFAULT_MAX_HISTORY,
         }
     }
 }
@@ -240,6 +362,72 @@ impl NotificationStore {
     /// means "until it is dismissed".
     pub fn set_default_timeout(&mut self, timeout_ms: i32) {
         self.default_timeout = timeout_ms.max(0);
+    }
+
+    pub fn max_history(&self) -> usize {
+        self.max_history
+    }
+
+    /// Bound the store and answer how many oldest notifications were dropped.
+    /// A limit below one would be a store that cannot answer anything, so the
+    /// smallest limit is one, and an absurd one is clamped rather than trusted.
+    pub fn set_max_history(&mut self, max: usize) -> usize {
+        self.max_history = max.clamp(1, MAX_HISTORY_LIMIT);
+
+        self.trim()
+    }
+
+    pub fn next_id(&self) -> u32 {
+        self.next_id
+    }
+
+    /// Replace the store with a history read from disk.  The next id moves past
+    /// every restored id, so a client cannot replace a notification by guessing
+    /// an id the daemon has already handed out.
+    pub fn restore(&mut self, notifications: Vec<Notification>, next_id: u32) {
+        let highest = notifications
+            .iter()
+            .map(|notification| notification.id)
+            .max()
+            .unwrap_or(0);
+
+        // A history file is an untrusted input: transient notices are not
+        // history, even if an older or hand-edited file contains one.
+        self.notifications = notifications
+            .into_iter()
+            .filter(|notification| !notification.transient)
+            .collect();
+        self.next_id = next_id.max(highest);
+
+        self.trim();
+    }
+
+    fn trim(&mut self) -> usize {
+        let mut excess = self
+            .notifications
+            .iter()
+            .filter(|notification| !notification.transient)
+            .count()
+            .saturating_sub(self.max_history);
+
+        if excess == 0 {
+            return 0;
+        }
+
+        let mut removed = 0;
+
+        self.notifications.retain(|notification| {
+            if excess > 0 && !notification.transient {
+                excess -= 1;
+                removed += 1;
+
+                false
+            } else {
+                true
+            }
+        });
+
+        removed
     }
 
     pub fn len(&self) -> usize {
@@ -275,6 +463,7 @@ impl NotificationStore {
             let id = self.notifications[index].id;
 
             self.notifications[index] = Notification { id, ..incoming };
+            self.trim();
 
             return id;
         }
@@ -285,6 +474,7 @@ impl NotificationStore {
         let notification = Notification { id, ..incoming };
 
         self.notifications.push(notification);
+        self.trim();
 
         id
     }
@@ -302,6 +492,58 @@ impl NotificationStore {
     /// returned notification; this keeps the store free of bus knowledge.
     pub fn take_all(&mut self) -> Vec<Notification> {
         std::mem::take(&mut self.notifications)
+    }
+
+    /// Mark one notification read.  Answer whether this changed anything, so a
+    /// centre does not repaint for a card that was already read.
+    pub fn mark_read(&mut self, id: u32) -> bool {
+        match self
+            .notifications
+            .iter_mut()
+            .find(|notification| notification.id == id)
+        {
+            Some(notification) if !notification.read => {
+                notification.read = true;
+
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Mark the whole history read and answer how many cards changed.
+    pub fn mark_all_read(&mut self) -> usize {
+        let mut changed = 0;
+
+        for notification in &mut self.notifications {
+            if !notification.read {
+                notification.read = true;
+                changed += 1;
+            }
+        }
+
+        changed
+    }
+
+    pub fn unread_count(&self) -> usize {
+        self.notifications
+            .iter()
+            .filter(|notification| !notification.transient && !notification.read)
+            .count()
+    }
+
+    /// The persistent snapshot and the next id, as the history file writes
+    /// them.  Transient notices are meant for the corner only: they are never
+    /// written, never counted against =max-history=, and never restored.
+    pub fn history(&self) -> (Vec<Notification>, u32) {
+        let notifications = self
+            .notifications
+            .iter()
+            .filter(|notification| !notification.transient)
+            .cloned()
+            .collect();
+
+        (notifications, self.next_id)
     }
 }
 
@@ -495,6 +737,59 @@ impl NotificationService {
         self.inner.borrow().store.snapshot().to_vec()
     }
 
+    pub fn unread_count(&self) -> usize {
+        self.inner.borrow().store.unread_count()
+    }
+
+    pub fn mark_read(&self, id: u32) -> bool {
+        let changed = self.inner.borrow_mut().store.mark_read(id);
+
+        if changed {
+            self.changed();
+        }
+
+        changed
+    }
+
+    /// Mark the history read and answer how many cards changed.  The centre
+    /// runs this when it closes: what was looked at is no longer new.
+    pub fn mark_all_read(&self) -> usize {
+        let changed = self.inner.borrow_mut().store.mark_all_read();
+
+        if changed > 0 {
+            self.changed();
+        }
+
+        changed
+    }
+
+    /// Bound the store.  A settings reload can shrink the history, and the
+    /// centre then redraws without the oldest cards.
+    pub fn set_max_history(&self, max: usize) {
+        let dropped = self.inner.borrow_mut().store.set_max_history(max);
+
+        if dropped > 0 {
+            self.changed();
+        }
+    }
+
+    /// Put a history read from disk behind the service.  This is not a burst of
+    /// notifications: no toast is posted and no signal is emitted, because no
+    /// client is waiting for these answers.
+    pub fn restore_history(&self, notifications: Vec<Notification>, next_id: u32) {
+        self.inner
+            .borrow_mut()
+            .store
+            .restore(notifications, next_id);
+
+        self.changed();
+    }
+
+    /// The persistent snapshot and next id the history file is written from.
+    pub fn export_history(&self) -> (Vec<Notification>, u32) {
+        self.inner.borrow().store.history()
+    }
+
     pub fn has_dnd(&self) -> bool {
         self.inner.borrow().dnd
     }
@@ -518,9 +813,24 @@ impl NotificationService {
     }
 
     /// Store a notification and notify the bar.  DND suppresses interrupts,
-    /// not storage: the count and the centre still receive it.
+    /// not storage: the count and the centre still receive it.  A transient
+    /// notice is nothing but an interrupt, so a suppressed one is closed here
+    /// instead of lingering in a store no surface can show.
     pub fn post(&self, request: NotificationRequest) -> u32 {
+        let transient = request.transient;
+        let suppressed = transient && self.has_dnd();
         let id = self.inner.borrow_mut().store.notify(request);
+
+        if suppressed {
+            let removed = self.inner.borrow_mut().store.remove(id).is_some();
+
+            if removed {
+                self.emit_closed(id, CLOSED_DISMISSED);
+                self.changed();
+            }
+
+            return id;
+        }
 
         self.changed();
 
@@ -539,6 +849,32 @@ impl NotificationService {
 
     pub fn expire(&self, id: u32) -> bool {
         self.close_with_reason(id, CLOSED_EXPIRED)
+    }
+
+    /// Close a batch of notifications — one application's group, say — with a
+    /// single repaint and one closed signal per id.  A centre clearing a group
+    /// must not rebuild itself once per card.
+    pub fn close_many(&self, ids: &[u32]) -> usize {
+        let removed: Vec<Notification> = {
+            let mut state = self.inner.borrow_mut();
+
+            ids.iter()
+                .filter_map(|id| state.store.remove(*id))
+                .collect()
+        };
+
+        if removed.is_empty() {
+            return 0;
+        }
+
+        for notification in &removed {
+            self.emit_closed(notification.id, CLOSED_DISMISSED);
+            self.publish_event(NotificationEvent::Closed(notification.id));
+        }
+
+        self.changed();
+
+        removed.len()
     }
 
     pub fn close_all(&self) {
@@ -746,14 +1082,7 @@ fn handle_method(
 ) {
     match method {
         "GetCapabilities" => {
-            let capabilities = vec![
-                "body",
-                "body-markup",
-                "actions",
-                "icon-static",
-                "persistence",
-            ];
-            let value = (capabilities,).to_variant();
+            let value = (CAPABILITIES.to_vec(),).to_variant();
 
             invocation.return_value(Some(&value));
         }
@@ -769,7 +1098,15 @@ fn handle_method(
                 return;
             };
 
-            service.close_with_reason(id, CLOSED_CALL);
+            if !service.close_with_reason(id, CLOSED_CALL) {
+                invocation.return_dbus_error(
+                    "org.freedesktop.Notifications.Error.UnknownNotification",
+                    "No notification with that ID",
+                );
+
+                return;
+            }
+
             invocation.return_value(None);
         }
         "Notify" => match request_from(parameters) {
@@ -834,6 +1171,34 @@ fn request_from(parameters: &glib::Variant) -> Option<NotificationRequest> {
             "image-path" | "image_path" => {
                 request.image_path = value.get::<String>();
             }
+            "image-data" | "image_data" => {
+                if let Some((
+                    width,
+                    height,
+                    rowstride,
+                    has_alpha,
+                    bits_per_sample,
+                    channels,
+                    data,
+                )) = value.get::<(i32, i32, i32, bool, i32, i32, Vec<u8>)>()
+                {
+                    let image = ImageData {
+                        width,
+                        height,
+                        rowstride,
+                        has_alpha,
+                        channels,
+                        data,
+                    };
+
+                    // Only the layout the hint promises is accepted; a
+                    // sixteen-bit or mis-strided image is ignored rather than
+                    // drawn as noise.
+                    if bits_per_sample == 8 && image.is_valid() {
+                        request.image_data = Some(image);
+                    }
+                }
+            }
             "category" => {
                 request.category = value.get::<String>();
             }
@@ -867,5 +1232,288 @@ fn log_warn(message: &str) {
 impl Default for NotificationService {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use super::*;
+
+    fn request(app: &str, summary: &str, timestamp_us: i64) -> NotificationRequest {
+        NotificationRequest {
+            app_name: app.to_owned(),
+            summary: summary.to_owned(),
+            timestamp_us,
+            ..NotificationRequest::default()
+        }
+    }
+
+    fn notice(id: u32, app: &str, timestamp_us: i64) -> Notification {
+        Notification {
+            id,
+            app_name: app.to_owned(),
+            app_icon: String::new(),
+            summary: format!("{app} says"),
+            body: String::new(),
+            desktop_entry: None,
+            image_path: None,
+            image_data: None,
+            category: None,
+            urgency: 1,
+            transient: false,
+            read: false,
+            timestamp_us,
+            expire_timeout: -1,
+            actions: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_new_notification_is_unread_until_the_centre_reads_it() {
+        let mut store = NotificationStore::new();
+        let id = store.notify(request("Mail", "One unread message", 1));
+
+        assert!(!store.get(id).expect("stored").read);
+        assert_eq!(store.unread_count(), 1);
+        assert!(store.mark_read(id));
+        assert!(!store.mark_read(id), "a read card does not change twice");
+        assert_eq!(store.unread_count(), 0);
+
+        store.notify(request("Mail", "Another", 2));
+        assert_eq!(store.mark_all_read(), 1);
+        assert_eq!(store.unread_count(), 0);
+    }
+
+    #[test]
+    fn replacing_a_notification_makes_it_unread_again() {
+        let mut store = NotificationStore::new();
+        let id = store.notify(request("Mail", "First", 1));
+
+        store.mark_read(id);
+        store.notify(NotificationRequest {
+            replaces_id: id,
+            ..request("Mail", "Updated", 2)
+        });
+
+        let stored = store.get(id).expect("still one notification");
+
+        assert_eq!(stored.summary, "Updated");
+        assert!(!stored.read, "new content is new again");
+        assert_eq!(store.len(), 1);
+    }
+
+    #[test]
+    fn the_history_limit_drops_the_oldest_notifications() {
+        let mut store = NotificationStore::new();
+
+        assert_eq!(store.set_max_history(2), 0);
+
+        for (index, app) in ["A", "B", "C", "D"].into_iter().enumerate() {
+            store.notify(request(app, "hello", index as i64));
+        }
+
+        let apps: Vec<&str> = store
+            .snapshot()
+            .iter()
+            .map(|notification| notification.app_name.as_str())
+            .collect();
+
+        assert_eq!(apps, ["C", "D"]);
+        assert_eq!(store.set_max_history(0), 1, "the limit is at least one");
+        assert_eq!(store.len(), 1);
+        assert_eq!(store.max_history(), 1);
+        assert_eq!(store.set_max_history(MAX_HISTORY_LIMIT + 500), 0);
+        assert_eq!(store.max_history(), MAX_HISTORY_LIMIT);
+    }
+
+    #[test]
+    fn transient_notices_stay_out_of_history_and_do_not_evict_it() {
+        let mut store = NotificationStore::new();
+
+        store.set_max_history(2);
+
+        let transient = store.notify(NotificationRequest {
+            transient: true,
+            ..request("Toast", "A corner only", 2)
+        });
+
+        for (index, app) in ["A", "C", "D"].into_iter().enumerate() {
+            store.notify(request(app, "hello", 10 + index as i64));
+        }
+
+        let (history, next_id) = store.history();
+        let apps: Vec<&str> = history
+            .iter()
+            .map(|notification| notification.app_name.as_str())
+            .collect();
+
+        assert_eq!(
+            apps,
+            ["C", "D"],
+            "the transient did not take a history slot"
+        );
+        assert!(
+            store.get(transient).is_some(),
+            "the transient is still available to its toast"
+        );
+        assert_eq!(next_id, 4, "history keeps moving past transient ids");
+    }
+
+    #[test]
+    fn restoring_ignores_transient_records_but_keeps_their_ids_taken() {
+        let mut transient = notice(9, "Toast", 1);
+
+        transient.transient = true;
+
+        let mut store = NotificationStore::new();
+
+        store.restore(vec![notice(3, "Mail", 2), transient], 3);
+
+        assert_eq!(store.len(), 1);
+        assert_eq!(store.snapshot()[0].app_name, "Mail");
+        assert_eq!(store.next_id(), 9);
+    }
+
+    #[test]
+    fn restoring_a_history_moves_the_next_id_past_every_restored_id() {
+        let mut store = NotificationStore::new();
+
+        store.restore(vec![notice(5, "Old", 1), notice(9, "Older", 2)], 3);
+
+        assert_eq!(store.len(), 2);
+        assert_eq!(store.next_id(), 9);
+
+        let id = store.notify(request("New", "hello", 3));
+
+        assert_eq!(
+            id, 10,
+            "an id handed out before the restart is never reused"
+        );
+    }
+
+    #[test]
+    fn a_critical_notification_that_asks_the_daemon_waits() {
+        let urgent = Notification::from_request(
+            NotificationRequest {
+                urgency: 2,
+                expire_timeout: -1,
+                ..request("Battery", "Plug in", 0)
+            },
+            5_000,
+        );
+        let ordinary = Notification::from_request(request("Mail", "hello", 0), 5_000);
+        let explicit = Notification::from_request(
+            NotificationRequest {
+                expire_timeout: 1_234,
+                ..request("Mail", "hello", 0)
+            },
+            5_000,
+        );
+
+        assert_eq!(urgent.expire_timeout, 0);
+        assert_eq!(ordinary.expire_timeout, 5_000);
+        assert_eq!(explicit.expire_timeout, 1_234);
+    }
+
+    #[test]
+    fn inline_image_data_becomes_rgba() {
+        let image = ImageData {
+            width: 2,
+            height: 1,
+            rowstride: 8,
+            has_alpha: true,
+            channels: 4,
+            data: vec![0x80, 0xff, 0x00, 0x40, 0xff, 0x00, 0xff, 0x00],
+        };
+
+        let (rgba, stride) = image.rgba().expect("a valid image decodes");
+
+        assert_eq!(stride, 8);
+        assert_eq!(rgba, [0xff, 0x00, 0x40, 0x80, 0x00, 0xff, 0x00, 0xff]);
+    }
+
+    #[test]
+    fn an_impossible_inline_image_is_rejected() {
+        let short = ImageData {
+            width: 2,
+            height: 1,
+            rowstride: 4,
+            has_alpha: true,
+            channels: 4,
+            data: vec![0; 8],
+        };
+        let huge = ImageData {
+            width: ImageData::MAX_EDGE + 1,
+            height: 1,
+            rowstride: 8,
+            has_alpha: true,
+            channels: 4,
+            data: vec![0; 8],
+        };
+
+        assert!(!short.is_valid());
+        assert!(short.rgba().is_none());
+        assert!(!huge.is_valid());
+    }
+
+    #[test]
+    fn the_image_data_hint_is_read_from_dbus() {
+        let image = (2i32, 1i32, 8i32, true, 8i32, 4i32, vec![0u8; 8]).to_variant();
+        let hints = HashMap::from([("image-data".to_owned(), image)]);
+        let parameters = (
+            "Mail".to_owned(),
+            0u32,
+            "mail-client".to_owned(),
+            "One message".to_owned(),
+            "From a friend".to_owned(),
+            vec!["default".to_owned(), "Open".to_owned()],
+            hints,
+            -1i32,
+        )
+            .to_variant();
+
+        let request = request_from(&parameters).expect("the parameters match the protocol");
+
+        assert_eq!(request.image_data.expect("the image is kept").width, 2);
+        assert_eq!(
+            request.actions,
+            [Action {
+                id: "default".to_owned(),
+                label: "Open".to_owned(),
+            }]
+        );
+    }
+
+    #[test]
+    fn clients_are_told_that_inline_images_render() {
+        assert!(CAPABILITIES.contains(&"body-images"));
+        assert!(CAPABILITIES.contains(&"persistence"));
+    }
+
+    #[test]
+    fn the_icon_precedence_prefers_the_picture_the_client_sent() {
+        let mut notification = notice(1, "Mail", 0);
+
+        notification.desktop_entry = Some("org.example.Mail".to_owned());
+        assert_eq!(notification.icon(), "org.example.Mail");
+
+        notification.app_icon = "mail-unread".to_owned();
+        assert_eq!(notification.icon(), "mail-unread");
+
+        notification.image_path = Some("/tmp/mail.png".to_owned());
+        assert_eq!(notification.icon(), "/tmp/mail.png");
+
+        notification.image_data = Some(ImageData {
+            width: 1,
+            height: 1,
+            rowstride: 4,
+            has_alpha: true,
+            channels: 4,
+            data: vec![0, 0, 0, 0],
+        });
+        assert!(notification.inline_image().is_some());
+        assert_eq!(notification.icon(), "/tmp/mail.png");
     }
 }

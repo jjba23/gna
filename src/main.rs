@@ -24,6 +24,8 @@ use gtk::gio;
 use gtk::prelude::*;
 use gtk4 as gtk;
 
+use gna::history;
+use gna::notifications::{NotificationEvent, NotificationEventSubscription};
 use gna::settings::{self, Settings};
 use gna::{NotificationCenter, NotificationService, VERSION};
 
@@ -87,6 +89,10 @@ thread_local! {
     static LAST_ERROR: RefCell<Option<String>> = const { RefCell::new(None) };
     static PENDING_SHOW: Cell<bool> = const { Cell::new(false) };
     static PENDING_TOGGLE: Cell<bool> = const { Cell::new(false) };
+    /// Whether the history is written to disk.  Saves are synchronous: the
+    /// file is small and a logout must not lose the latest notification.
+    static HISTORY_ENABLED: Cell<bool> = const { Cell::new(true) };
+    static HISTORY_SUB: RefCell<Option<NotificationEventSubscription>> = const { RefCell::new(None) };
 }
 
 fn main() -> ExitCode {
@@ -318,13 +324,78 @@ fn apply_settings(mut settings: Settings) -> bool {
 
     if let Some(service) = SERVICE.with(|slot| slot.borrow().clone()) {
         service.set_default_timeout(settings.timeout);
+        service.set_max_history(settings.max_history);
     }
+
+    apply_history_settings(
+        &settings,
+        SERVICE.with(|slot| slot.borrow().clone()).as_ref(),
+    );
 
     if let Some(center) = CENTER.with(|slot| slot.borrow().clone()) {
         center.apply_settings(&settings);
     }
 
     true
+}
+
+// ---------------------------------------------------------------------------
+// History
+// ---------------------------------------------------------------------------
+
+/// Turn persistence on or off as the settings ask.  Disabling it is a promise
+/// about the file that is already there, so the file goes too; enabling it
+/// captures what the running daemon is holding instead of waiting for the next
+/// notification.
+fn apply_history_settings(settings: &Settings, service: Option<&NotificationService>) {
+    let enabled = settings.persist;
+    let was = HISTORY_ENABLED.replace(enabled);
+
+    if was == enabled {
+        return;
+    }
+
+    if !enabled {
+        let path = settings::history_path();
+
+        match std::fs::remove_file(&path) {
+            Ok(()) => eprintln!("gna: persistence is off; removed {}", path.display()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => eprintln!("gna: could not remove {}: {error}", path.display()),
+        }
+
+        return;
+    }
+
+    if let Some(service) = service {
+        persist_history(service);
+    }
+}
+
+/// Save a change immediately.  A notification daemon is stopped by logout as
+/// often as by its own menu; a debounce window is where the last notice of a
+/// session would be lost, and the history file is small enough not to need one.
+fn persist_history(service: &NotificationService) {
+    save_history(service);
+}
+
+fn save_history(service: &NotificationService) {
+    if !HISTORY_ENABLED.get() {
+        return;
+    }
+
+    let (notifications, next_id) = service.export_history();
+    let path = settings::history_path();
+
+    if let Err(error) = history::save(&path, &notifications, next_id) {
+        report_once(&format!("could not save {}: {error}", path.display()));
+    }
+}
+
+/// A graceful shutdown writes once more; a signal that bypasses GTK cannot
+/// run this, which is why every store change already saved above.
+fn save_history_now(service: &NotificationService) {
+    save_history(service);
 }
 
 /// Report a message that arrives once per file event once.  A save reaches the
@@ -456,7 +527,32 @@ fn activate(application: &gtk::Application) {
 
     service.start();
     service.set_default_timeout(settings.timeout);
+    service.set_max_history(settings.max_history);
     service.set_dnd(settings.do_not_disturb);
+
+    if settings.persist {
+        let path = settings::history_path();
+
+        match history::load(&path) {
+            Ok(Some(restored)) => {
+                let count = restored.notifications.len();
+
+                service.restore_history(restored.notifications, restored.next_id);
+
+                if count > 0 {
+                    eprintln!(
+                        "gna: restored {count} notifications from {}",
+                        path.display()
+                    );
+                }
+            }
+            Ok(None) => {}
+            Err(message) => {
+                eprintln!("gna: {message}; starting with an empty history");
+            }
+        }
+    }
+
     NotificationService::install(Some(service.clone()));
     SERVICE.with(|slot| *slot.borrow_mut() = Some(service.clone()));
 
@@ -470,6 +566,23 @@ fn activate(application: &gtk::Application) {
     } else if toggle {
         center.toggle();
     }
+
+    apply_history_settings(&settings, Some(&service));
+
+    let save_service = service.clone();
+    let subscription = service.on_event(move |event| {
+        // Every store mutation ends in Changed; Posted and Closed would only
+        // write the same file a second time.
+        if matches!(event, NotificationEvent::Changed) {
+            persist_history(&save_service);
+        }
+    });
+
+    HISTORY_SUB.with(|slot| *slot.borrow_mut() = Some(subscription));
+
+    let shutdown_service = service.clone();
+
+    application.connect_shutdown(move |_| save_history_now(&shutdown_service));
 
     HOLD.with(|slot| *slot.borrow_mut() = Some(application.hold()));
 }

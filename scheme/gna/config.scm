@@ -15,7 +15,11 @@
 ;;    #:style-css "style.css"
 ;;    #:background "#181b22"
 ;;    #:position 'bottom-left
-;;    #:max-toasts 3)
+;;    #:max-toasts 3
+;;    #:max-history 100)
+;;
+;;   ; keep history in memory only, never on disk
+;;   (gna! #:ephemeral? #t)
 ;;
 ;; Every option has the same name and default the Rust `Settings` type has, so
 ;; a field a settings file omits is the field `Settings::default` would have
@@ -60,6 +64,12 @@
                (do-not-disturb? #f)
                (timeout #f)
                (max-toasts #f)
+               ;; How much history the centre keeps, and whether it survives a
+               ;; restart in $XDG_STATE_HOME/gna/history.ini.  Persistence is
+               ;; on by default; `#:ephemeral? #t` keeps the history in memory
+               ;; only, because `#f` already means "unset" in this language.
+               (max-history #f)
+               (ephemeral? #f)
                (position #f)
                #:allow-other-keys)
   (set! *settings*
@@ -76,6 +86,8 @@
               (cons 'do-not-disturb? do-not-disturb?)
               (cons 'timeout timeout)
               (cons 'max-toasts max-toasts)
+              (cons 'max-history max-history)
+              (cons 'ephemeral? ephemeral?)
               (cons 'position position)))
   *settings*)
 

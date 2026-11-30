@@ -10,7 +10,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use gna::settings::{self, DEFAULT_MAX_TOASTS, DEFAULT_TIMEOUT_MS, Settings};
+use gna::settings::{self, DEFAULT_MAX_HISTORY, DEFAULT_MAX_TOASTS, DEFAULT_TIMEOUT_MS, Settings};
 use gna::{Style, ToastPosition, VERSION};
 
 fn write(directory: &Path, name: &str, body: &str) -> PathBuf {
@@ -56,6 +56,8 @@ fn main() {
  #:do-not-disturb? #t
  #:timeout 4000
  #:max-toasts 2
+ #:max-history 42
+ #:ephemeral? #t
  #:position 'bottom-left)
 "##,
     );
@@ -76,6 +78,8 @@ fn main() {
     assert!(full.do_not_disturb);
     assert_eq!(full.timeout, 4000);
     assert_eq!(full.max_toasts, 2);
+    assert_eq!(full.max_history, 42);
+    assert!(!full.persist);
     assert_eq!(full.position, ToastPosition::BottomLeft);
     assert!(full.warnings.is_empty(), "{:?}", full.warnings);
 
@@ -114,6 +118,8 @@ fn main() {
     assert_eq!(partial.style.background.as_deref(), Some("#181b22"));
     assert_eq!(partial.timeout, DEFAULT_TIMEOUT_MS);
     assert_eq!(partial.max_toasts, DEFAULT_MAX_TOASTS);
+    assert_eq!(partial.max_history, DEFAULT_MAX_HISTORY);
+    assert!(partial.persist);
     assert_eq!(partial.position, ToastPosition::TopRight);
 
     // A key the language does not know is ignored, because a newer
@@ -183,6 +189,9 @@ fn main() {
     assert!(printed.contains("do-not-disturb: true\n"));
     assert!(printed.contains("timeout: 4000\n"));
     assert!(printed.contains("max-toasts: 2\n"));
+    assert!(printed.contains("max-history: 42\n"));
+    assert!(printed.contains("persist: false\n"));
+    assert!(printed.contains("history-file: -\n"));
     assert!(printed.contains("position: bottom-left\n"));
 
     let missing_run = Command::new(binary)
@@ -196,6 +205,8 @@ fn main() {
     assert!(printed.contains("foreground: #f2f0eb\n"));
     assert!(printed.contains(&format!("timeout: {DEFAULT_TIMEOUT_MS}\n")));
     assert!(printed.contains(&format!("max-toasts: {DEFAULT_MAX_TOASTS}\n")));
+    assert!(printed.contains(&format!("max-history: {DEFAULT_MAX_HISTORY}\n")));
+    assert!(printed.contains("persist: true\n"));
     assert!(printed.contains("position: top-right\n"));
 
     let broken_run = Command::new(binary)
