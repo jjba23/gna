@@ -36,10 +36,10 @@ optdepends=(
 )
 
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-# A tarball cannot carry the checksum of itself: run `updpkgsums' in this
-# directory once the release that ships this PKGBUILD is tagged, and commit what
-# it writes.  SKIP is a placeholder until then, not a policy.
-sha256sums=('a3997a6f23948e887b01dd78bdb46b53af664de7d2944988d430d2e9d7d6aea7')
+# GitHub's tag archive is immutable and is what makepkg downloads.  This is
+# that archive for v0.4.0: run `updpkgsums' here and commit the result if the
+# recipe is ever pointed at a different tag.
+sha256sums=('e53863a67d9b5fae515f6f067100e54b6877c3ccd0dcbe37dff3559058861044')
 
 build() {
   cd "$srcdir/$pkgname-$pkgver"

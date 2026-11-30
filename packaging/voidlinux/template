@@ -10,10 +10,9 @@
 # claims that name before it.  Gná reports the conflict instead of fighting for
 # the name.
 #
-# Copy this file to void-packages/srcpkgs/gna/template, fill the checksum with
-# `xgensum -i gna`, then `./xbps-src pkg gna`.  A template cannot hold the
-# checksum of the archive that would contain it, so it stays empty until the
-# release that ships this directory is tagged.
+# Copy this file to void-packages/srcpkgs/gna/template, then
+# `./xbps-src pkg gna`.  The checksum below is GitHub's immutable tag archive
+# for 0.4.0, which is what `xgensum -i gna` reads.
 pkgname=gna
 version=0.4.0
 revision=1
@@ -27,7 +26,7 @@ license="MIT"
 homepage="https://github.com/jjba23/gna"
 changelog="https://raw.githubusercontent.com/jjba23/gna/trunk/NEWS.org"
 distfiles="${homepage}/archive/refs/tags/v${version}.tar.gz"
-checksum=a3997a6f23948e887b01dd78bdb46b53af664de7d2944988d430d2e9d7d6aea7
+checksum=e53863a67d9b5fae515f6f067100e54b6877c3ccd0dcbe37dff3559058861044
 
 do_install() {
 	# scripts/install.sh stages the binary, the (gna config) settings
