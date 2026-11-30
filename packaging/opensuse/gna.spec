@@ -16,7 +16,7 @@
 #
 
 Name:           gna
-Version:        0.3.3
+Version:        0.3.4
 Release:        0
 Summary:        Notification daemon and centre in Rust, GTK4 and GNU Guile Scheme
 License:        MIT
@@ -93,6 +93,9 @@ scripts/install.sh --prefix /usr --destdir %{buildroot} --no-build
 %{_datadir}/guile/site/3.0/gna
 
 %changelog
+* Mon Nov 30 2026 Josep Bigorra <jjbigorra@gmail.com> - 0.3.4
+- New upstream release: the badges are the crystal-glass set of ggg 2.4.0, so
+  only the badge copies changed; no runtime code changed
 * Sun Nov 29 2026 Josep Bigorra <jjbigorra@gmail.com> - 0.3.3
 - New upstream release: the container harness builds and installs the package
   on Void Linux with xbps-src, and checks the Debian package harder

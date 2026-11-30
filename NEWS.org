@@ -4,6 +4,14 @@
 All notable changes to Gná. Changes are listed per release, and within each
 release under what was added, changed or verified.
 
+** v0.3.4 (2026-11-30)
+
+*** Changed
+
+- *Crystal-glass badges.*  Every badge of ggg's main set is now a plate lit from
+  behind, rounded into a capsule and rimmed with a bright hairline, so the copies
+  under =badges/= come from that set.  No runtime code changed.
+
 ** v0.3.3 (2026-11-29)
 
 *** Verified
