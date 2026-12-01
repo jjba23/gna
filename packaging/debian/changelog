@@ -1,3 +1,14 @@
+gna (0.7.0-1) unstable; urgency=medium
+
+  * Notification sounds, off by default, silent for low urgency, and never more
+  often than a configurable interval: a shipped chime and bell (generated, no
+  audio library), any file, the player the session already has, and per-rule
+  sound or mute. Identical notifications now fold into one inside a configurable
+  window, with a count badge, so five "hello world"s in a second are one card.
+  The README opens with a demo recorded from the daemon itself.
+
+ -- Josep Bigorra <jjbigorra@gmail.com>  Tue, 01 Dec 2026 11:37:43 +0100
+
 gna (0.6.0-1) unstable; urgency=medium
 
   * The layout is configurable: #:toast-width, #:panel-width, #:margin, #:layer,

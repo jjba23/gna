@@ -16,7 +16,7 @@
 #
 
 Name:           gna
-Version:        0.6.0
+Version:        0.7.0
 Release:        0
 Summary:        Notification daemon and centre in Rust, GTK4 and GNU Guile Scheme
 License:        MIT
@@ -93,6 +93,13 @@ scripts/install.sh --prefix /usr --destdir %{buildroot} --no-build
 %{_datadir}/guile/site/3.0/gna
 
 %changelog
+* Tue Dec 01 2026 Josep Bigorra <jjbigorra@gmail.com> - 0.7.0
+- Notification sounds, off by default, silent for low urgency, and never more
+  often than a configurable interval: a shipped chime and bell (generated, no
+  audio library), any file, the player the session already has, and per-rule
+  sound or mute. Identical notifications now fold into one inside a configurable
+  window, with a count badge, so five "hello world"s in a second are one card.
+  The README opens with a demo recorded from the daemon itself.
 * Tue Dec 01 2026 Josep Bigorra <jjbigorra@gmail.com> - 0.6.0
 - The layout is configurable: #:toast-width, #:panel-width, #:margin, #:layer,
   #:output (by connector) and top-center/bottom-center positions, all applied to
