@@ -99,7 +99,7 @@ scripts/install.sh --prefix /usr --destdir %{buildroot} --no-build
   deciding to ignore, re-time, stick, re-urge or make transient; a control
   interface and CLI (--count, --list, --dnd, --dismiss, --close-all, --restore,
   --reload) in the shape dunstctl and makoctl have; the resident, value and
-  x-dunst-stack-tag hints; and toast mouse buttons. The README now compares Gnа
+  x-dunst-stack-tag hints; and toast mouse buttons. The README now compares Gná
   with mako and dunst honestly, including what they do that it does not.
 * Tue Dec 01 2026 Josep Bigorra <jjbigorra@gmail.com> - 0.4.1
 - Paint each toast with the configured surface, so #:background, #:opacity,
