@@ -16,7 +16,7 @@
 #
 
 Name:           gna
-Version:        0.5.0
+Version:        0.6.0
 Release:        0
 Summary:        Notification daemon and centre in Rust, GTK4 and GNU Guile Scheme
 License:        MIT
@@ -93,6 +93,16 @@ scripts/install.sh --prefix /usr --destdir %{buildroot} --no-build
 %{_datadir}/guile/site/3.0/gna
 
 %changelog
+* Tue Dec 01 2026 Josep Bigorra <jjbigorra@gmail.com> - 0.6.0
+- The layout is configurable: #:toast-width, #:panel-width, #:margin, #:layer,
+  #:output (by connector) and top-center/bottom-center positions, all applied to
+  a running daemon on save. The tree is split along its seams: the settings value
+  tree is a plain enum in src/scheme.rs, the stylesheet is src/stylesheet.rs, and
+  Cargo features guile and layer-shell make libguile and gtk4-layer-shell
+  optional, each combination tested. The Debian package no longer recommends
+  dbus-user-session (which pulls systemd in) but a bus implementation, and
+  contrib/ carries session-start, dinit, runit, s6 and (also) a systemd unit as
+  documents: gna needs a session bus and a compositor, nothing else.
 * Tue Dec 01 2026 Josep Bigorra <jjbigorra@gmail.com> - 0.5.0
 - Rules a settings file writes: criteria on application, desktop entry, summary,
   body, category, urgency, transience and actionability, with shell-style globs,

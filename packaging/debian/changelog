@@ -1,3 +1,17 @@
+gna (0.6.0-1) unstable; urgency=medium
+
+  * The layout is configurable: #:toast-width, #:panel-width, #:margin, #:layer,
+  #:output (by connector) and top-center/bottom-center positions, all applied to
+  a running daemon on save. The tree is split along its seams: the settings value
+  tree is a plain enum in src/scheme.rs, the stylesheet is src/stylesheet.rs, and
+  Cargo features guile and layer-shell make libguile and gtk4-layer-shell
+  optional, each combination tested. The Debian package no longer recommends
+  dbus-user-session (which pulls systemd in) but a bus implementation, and
+  contrib/ carries session-start, dinit, runit, s6 and (also) a systemd unit as
+  documents: gna needs a session bus and a compositor, nothing else.
+
+ -- Josep Bigorra <jjbigorra@gmail.com>  Tue, 01 Dec 2026 10:52:30 +0100
+
 gna (0.5.0-1) unstable; urgency=medium
 
   * Rules a settings file writes: criteria on application, desktop entry,
