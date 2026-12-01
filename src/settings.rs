@@ -43,6 +43,13 @@ pub const DEFAULT_PANEL_WIDTH: i32 = 404;
 /// The gap between a surface and the edge of the output.
 pub const DEFAULT_MARGIN: i32 = 8;
 
+/// How long a HUD stays on screen when a settings file does not say.  Long
+/// enough to read a number you just changed, short enough not to become
+/// furniture.
+pub const DEFAULT_HUD_TIMEOUT_MS: i64 = 1_400;
+/// The square a HUD is drawn in, in pixels.
+pub const DEFAULT_HUD_SIZE: i32 = 148;
+
 /// How long between two sounds, when a settings file does not say.  A
 /// notification sound is an interruption; five in a second is a nuisance, so
 /// one is played and the rest are silent until the interval has passed.
@@ -59,6 +66,15 @@ const MAX_MARGIN: i32 = 64;
 
 /// The most notices a settings file may ask for.
 const MAX_TOAST_LIMIT: usize = 64;
+
+/// A HUD is a glance, not a panel: too short and it cannot be read, and a
+/// permanently drawn one would be a notification nobody asked to keep.
+const MIN_HUD_TIMEOUT_MS: i64 = 200;
+const MAX_HUD_TIMEOUT_MS: i64 = 10_000;
+/// The smallest square the card can say anything in, and the largest one that
+/// is still a HUD rather than a window.
+const MIN_HUD_SIZE: i32 = 96;
+const MAX_HUD_SIZE: i32 = 400;
 
 /// What one Gná process runs with: the palette, the stylesheet, and the
 /// three decisions that used to be constants.
@@ -109,6 +125,16 @@ pub struct Settings {
     /// The rules a notification is measured against before it is stored, in
     /// the order the file wrote them.
     pub rules: Vec<Rule>,
+    /// Whether the HUD surface is drawn at all: the brightness/volume card a
+    /// keybinding asks for, and the daemon's own do-not-disturb and reload
+    /// notices.
+    pub hud: bool,
+    /// How long a HUD stays on screen, in milliseconds.
+    pub hud_timeout: i64,
+    /// The square a HUD is drawn in, in pixels.
+    pub hud_size: i32,
+    /// Where the HUD card sits on the output.
+    pub hud_position: ToastPosition,
     /// Values that were readable but unusable, and were therefore ignored.
     pub warnings: Vec<String>,
 }
@@ -135,6 +161,10 @@ impl Default for Settings {
             sound_min_interval: DEFAULT_SOUND_INTERVAL_MS,
             coalesce_window: DEFAULT_COALESCE_MS as i64,
             rules: Vec::new(),
+            hud: true,
+            hud_timeout: DEFAULT_HUD_TIMEOUT_MS,
+            hud_size: DEFAULT_HUD_SIZE,
+            hud_position: ToastPosition::TopRight,
             warnings: Vec::new(),
         }
     }
@@ -283,6 +313,35 @@ impl Settings {
                     }
                     None => settings.warn(key, "milliseconds", value),
                 },
+                // The HUD is the card a brightness or volume key asks for.  It
+                // is on by default, and `#f` already means "unset" here, so the
+                // switch that turns it off is a positive one -- the same reason
+                // `#:ephemeral?` is spelled that way rather than `#:persist?`.
+                "no-hud?" => match flag(value) {
+                    Some(flag) => settings.hud = !flag,
+                    None => settings.warn(key, "#t or #f", value),
+                },
+                "hud-timeout" => match integer(value) {
+                    Some(timeout) => {
+                        settings.hud_timeout = timeout.clamp(MIN_HUD_TIMEOUT_MS, MAX_HUD_TIMEOUT_MS);
+                    }
+                    None => settings.warn(key, "milliseconds", value),
+                },
+                "hud-size" => match integer(value) {
+                    Some(size) => {
+                        settings.hud_size =
+                            size.clamp(i64::from(MIN_HUD_SIZE), i64::from(MAX_HUD_SIZE)) as i32;
+                    }
+                    None => settings.warn(key, "pixels", value),
+                },
+                "hud-position" => match text(value).as_deref().and_then(ToastPosition::parse) {
+                    Some(position) => settings.hud_position = position,
+                    None => settings.warn(
+                        key,
+                        "top-right, top-left, top-center, bottom-right, bottom-left or bottom-center",
+                        value,
+                    ),
+                },
                 // Rules are a list of `gna-rule` alists; an entry that is not
                 // one is named and skipped, so one bad rule costs one rule.
                 "rules" => match value {
@@ -428,6 +487,10 @@ impl Settings {
              sound-player: {}\n\
              sound-min-interval: {}\n\
              coalesce-window: {}\n\
+             hud: {}\n\
+             hud-timeout: {}\n\
+             hud-size: {}\n\
+             hud-position: {}\n\
              rules: {}\n",
             config.display(),
             self.style_css
@@ -469,6 +532,10 @@ impl Settings {
             show(&self.sound_player),
             self.sound_min_interval,
             self.coalesce_window,
+            self.hud,
+            self.hud_timeout,
+            self.hud_size,
+            self.hud_position.name(),
             self.rules.len(),
         );
 
@@ -1011,6 +1078,73 @@ mod tests {
 
         assert!(rendered.contains("rules: 1\n"));
         assert!(rendered.contains("rule 1: app-name=\"Build\" => ignore\n"));
+    }
+
+    #[test]
+    fn hud_settings_are_read_and_clamped() {
+        let settings = Settings::from_alist(&[
+            ("no-hud?".to_owned(), SchemeValue::Bool(true)),
+            ("hud-timeout".to_owned(), SchemeValue::Integer(2_500)),
+            ("hud-size".to_owned(), SchemeValue::Integer(200)),
+            (
+                "hud-position".to_owned(),
+                SchemeValue::Symbol("bottom-left".to_owned()),
+            ),
+        ]);
+
+        assert!(settings.warnings.is_empty(), "{:?}", settings.warnings);
+        assert!(!settings.hud);
+        assert_eq!(settings.hud_timeout, 2_500);
+        assert_eq!(settings.hud_size, 200);
+        assert_eq!(settings.hud_position, ToastPosition::BottomLeft);
+
+        // A HUD that lives for a millisecond or covers the screen is not a HUD.
+        let clamped = Settings::from_alist(&[
+            ("hud-timeout".to_owned(), SchemeValue::Integer(1)),
+            ("hud-size".to_owned(), SchemeValue::Integer(99_999)),
+        ]);
+
+        assert_eq!(clamped.hud_timeout, 200);
+        assert_eq!(clamped.hud_size, 400);
+
+        let unusable = Settings::from_alist(&[
+            ("no-hud?".to_owned(), SchemeValue::Text("yes".to_owned())),
+            (
+                "hud-position".to_owned(),
+                SchemeValue::Symbol("middle".to_owned()),
+            ),
+        ]);
+
+        assert!(unusable.hud, "an unusable value leaves the default");
+        assert_eq!(unusable.hud_position, ToastPosition::TopRight);
+        assert_eq!(unusable.warnings.len(), 2);
+    }
+
+    #[test]
+    fn print_config_writes_the_hud() {
+        let settings = Settings {
+            hud: false,
+            hud_timeout: 900,
+            hud_size: 120,
+            hud_position: ToastPosition::TopCenter,
+            ..Settings::default()
+        };
+        let rendered = settings.render(Path::new("/tmp/settings.scm"));
+
+        assert!(rendered.contains("hud: false\n"));
+        assert!(rendered.contains("hud-timeout: 900\n"));
+        assert!(rendered.contains("hud-size: 120\n"));
+        assert!(rendered.contains("hud-position: top-center\n"));
+    }
+
+    #[test]
+    fn the_hud_is_on_by_default() {
+        let settings = Settings::default();
+
+        assert!(settings.hud);
+        assert_eq!(settings.hud_timeout, DEFAULT_HUD_TIMEOUT_MS);
+        assert_eq!(settings.hud_size, DEFAULT_HUD_SIZE);
+        assert_eq!(settings.hud_position, ToastPosition::TopRight);
     }
 
     #[test]

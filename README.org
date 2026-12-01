@@ -6,11 +6,12 @@
 
 *A notification daemon and centre that belongs to no shell, no bar and no
 session manager.*  Gná owns =org.freedesktop.Notifications=, shows the toasts,
-keeps a searchable history that survives restarts, groups it by application, and
-opens a notification centre when you ask — and it configures itself with GNU
-Guile Scheme, inside its own process.
+keeps a searchable history that survives restarts, groups it by application,
+draws the small square HUD a brightness or volume key asks for, and opens a
+notification centre when you ask — and it configures itself with GNU Guile
+Scheme, inside its own process.
 
-[[./badges/license-mit.svg]] [[./badges/version-0.7.2.svg]] [[./badges/rust-1.92+.svg]] [[./badges/gtk-4.18.svg]] [[./badges/guile-3.0.svg]]
+[[./badges/license-mit.svg]] [[./badges/version-0.8.0.svg]] [[./badges/rust-1.92+.svg]] [[./badges/gtk-4.18.svg]] [[./badges/guile-3.0.svg]]
 [[./badges/platform-linux-wayland.svg]]
 
 [[file:assets/gna-demo.gif]]
@@ -172,6 +173,27 @@ can tell you the battery is low, it is not a daemon.  Gná is.
 - *Critical notices* (=urgency= 2) are marked with a red stripe and a red lifetime
   bar so they are recognisable at a glance.
 
+** The HUD
+
+- *The square card macOS draws, for the keys you press.*  Brightness, volume,
+  microphone mute and keyboard backlight: an icon, a level and a name in a
+  rounded square that fades in and takes itself away.  Its corner, its size and
+  its lifetime are settings of their own (=#:hud-position=, =#:hud-size=,
+  =#:hud-timeout=).
+- *Asked for by a keybinding, not by a client.*  =gna --hud brightness 40= is
+  one line in the file that already changes the level; a script that knows its
+  own number calls =ShowHud= on the control interface instead.
+- *Not a notification.*  A HUD is never stored, never counted as unread, never
+  suppressed by do-not-disturb, and never plays a sound — the key you pressed
+  has already made its own.  It is feedback, so it is always drawn.
+- *The daemon uses one where a notification would be the wrong shape.*  Turning
+  do-not-disturb on or off answers with the card that says which state the
+  session is in, wherever the toggle came from, and an explicit reload says
+  whether the file was read or whether it raised.
+- *Anything else is a card of its own.*  A word Gná does not know
+  (=gna --hud recording 0=) becomes a generic HUD with a monogram, so a screen
+  recorder, a keyboard layout or a colour-temperature script is not left out.
+
 ** The centre
 
 - *History grouped by application*, newest activity first, with the
@@ -262,6 +284,7 @@ that are deliberate marked as such.
 | Font                            | =#:font=, =#:font-size=                | Pango description                       | =font=, =line_height=                     |
 | Icon path, size, position       | GTK icon theme, tile sizes             | configurable                            | configurable                              |
 | Sounds                          | yes: shipped sounds, any player, debounced | via =exec=                           | =sound_name=, a player                    |
+| Brightness/volume HUD (OSD)     | yes: =gna --hud=, =ShowHud=, macOS-style card | via a client's toast                | via a client's toast                      |
 | Duplicate-burst folding         | yes (=#:coalesce-window=, =×N= badge)   | =group-by=                              | =stack_duplicates=                        |
 | Configuration language          | Scheme, evaluated in-process           | ini                                     | ini                                       |
 | X11                             | yes (plain windows)                    | yes                                     | yes                                       |
@@ -400,10 +423,10 @@ sudo apt install build-essential cargo rustc pkg-config libgtk-4-dev \
                  libgtk4-layer-shell-dev guile-3.0-dev libwayland-dev
 
 ln -s packaging/debian debian
-dpkg-buildpackage -b -uc -us       # -> ../gna_0.7.2-1_amd64.deb
+dpkg-buildpackage -b -uc -us       # -> ../gna_0.8.0-1_amd64.deb
 rm debian
 
-sudo apt install ../gna_0.7.2-1_amd64.deb
+sudo apt install ../gna_0.8.0-1_amd64.deb
 #+end_src
 
 The package recommends =dbus-user-session=, because a notification daemon
@@ -476,8 +499,8 @@ source directory:
 #+begin_src sh
 topdir=$(mktemp -d)
 mkdir -p "$topdir/SOURCES"
-git archive --format=tar.gz --prefix=gna-0.7.2/ \
-    -o "$topdir/SOURCES/gna-0.7.2.tar.gz" HEAD
+git archive --format=tar.gz --prefix=gna-0.8.0/ \
+    -o "$topdir/SOURCES/gna-0.8.0.tar.gz" HEAD
 rpmbuild -bb --define "_topdir $topdir" packaging/opensuse/gna.spec
 #+end_src
 
@@ -617,6 +640,11 @@ Control the daemon that is already running (no display, no second daemon):
   --count              Print "total unread" for the running daemon
   --list               Print the running daemon's notifications as JSON
   --reload             Re-read the settings file in the running daemon
+
+  --hud KIND [LEVEL] [DETAIL]  Show an on-screen HUD for a keybinding:
+                     KIND is brightness, volume, microphone, backlight, dnd
+                     or any other word, LEVEL is 0-100, mute or unmute,
+                     and DETAIL is a line under the name ("AirPods").
 #+end_src
 
 | Flag             | What it does                                  | Notes                                    |
@@ -633,8 +661,11 @@ Control the daemon that is already running (no display, no second daemon):
 | =--count=        | Print =total unread=                          | One line, for a bar module               |
 | =--list=         | Print the store as JSON                       | What =makoctl list -j= gives a script    |
 | =--reload=       | Re-read the settings file in the daemon       | The file watch does this on a save too   |
+| =--hud KIND=     | Show a HUD: =brightness=, =volume=, =microphone=, =backlight=, =dnd= or any word | The one to bind to a key |
+| =--hud KIND LEVEL= | The level: =0=–=100=, =mute= or =unmute=    | =gna --hud volume 40=                    |
+| =--hud KIND LEVEL DETAIL= | The level and a line under the name  | =gna --hud volume 40 AirPods=            |
 | =-h=, =--help=   | The help text above                           |                                          |
-| =-V=, =--version= | =gna 0.7.2=                                  |                                          |
+| =-V=, =--version= | =gna 0.8.0=                                  |                                          |
 
 Exit codes: =0= on success; =1= when a control command could not reach the
 daemon (it is not running, or the session's daemon is another program); =2= on
@@ -664,17 +695,19 @@ gdbus call --session --dest org.freedesktop.Notifications \
 | =Count()=            | =(uu)=: total and unread                       |
 | =GetNotifications()= | =s=: the store as a JSON array                 |
 | =RestoreLast()=      | =u=: the id shown again, or =0=                |
+| =ShowHud(s,i,s,b)=   | =b=: whether a HUD was drawn — kind, level (=−1=: none), detail, muted |
 | =ToggleCentre()=     | nothing; opens or closes the centre            |
 | =Reload()=           | nothing; re-reads the settings file            |
 
 The application ID is =org.jointhefreeworld.gna=, and the layer surfaces use the
-namespaces =gna-notifications= (centre) and =gna-toasts= (corner) — handy for
-compositor window and layer rules:
+namespaces =gna-notifications= (centre), =gna-toasts= (corner) and =gna-hud= (the
+brightness/volume card) — handy for compositor window and layer rules:
 
 #+begin_src conf
 # Hyprland: blur the centre and its toasts
 layerrule = blur, gna-notifications
 layerrule = blur, gna-toasts
+layerrule = blur, gna-hud
 #+end_src
 
 * Configuration
@@ -711,6 +744,9 @@ The file imports the language and says what the daemon should look like:
  #:sound "chime"
  #:sound-min-interval 2000
  #:coalesce-window 1000
+ #:hud-position 'top-right
+ #:hud-timeout 1400
+ #:hud-size 148
  #:do-not-disturb? #f
  #:timeout 4000
  #:max-toasts 3
@@ -757,6 +793,10 @@ nothing (=;; nothing yet=) is exactly today's defaults.
 | =#:sound-player=     | unset        | =pw-play=, =paplay=, =canberra-gtk-play=, =ffplay=, =mpv=, =aplay=, =ogg123=, =play= or a program; unset finds one |
 | =#:sound-min-interval= | =2000=     | Milliseconds between two sounds; =0= sounds every notification              |
 | =#:coalesce-window=  | =1000=       | Milliseconds in which identical notifications are one; =0= keeps them apart  |
+| =#:no-hud?=          | =#f=         | =#t= turns every HUD off (a positive switch, like =#:ephemeral?=)           |
+| =#:hud-timeout=      | =1400=       | Milliseconds a HUD stays on screen, clamped to =200=–=10000=                |
+| =#:hud-size=         | =148=        | The square a HUD is drawn in, in pixels, clamped to =96=–=400=               |
+| =#:hud-position=     | ='top-right= | Where the HUD card sits: the same six positions =#:position= takes            |
 | =#:rules=            | ='()=        | A list of =(gna-rule …)= the daemon applies, in order, before storing        |
 
 The language is forgiving on purpose:
@@ -767,7 +807,8 @@ The language is forgiving on purpose:
   field and leave the rest to the daemon.
 - =#:ephemeral?= is deliberately a positive switch.  Since =#f= already means
   "unset" here, a =#:persist?= key could never be turned off; instead the file
-  says =#:ephemeral? #t= when it wants no history file at all.
+  says =#:ephemeral? #t= when it wants no history file at all.  =#:no-hud?= is
+  spelled the same way, for the same reason.
 - A value that cannot be used (text where a number belongs, ='middle= for a
   position) is reported on stderr as a warning and the rest of the file still
   applies.  A typo costs you one setting, not your configuration.
@@ -930,6 +971,75 @@ sound-min-interval: 2000
 coalesce-window: 1000
 #+end_src
 
+** HUDs
+
+A notification is a message from an application; a HUD is the answer to
+something *you* did.  Gná draws the card macOS draws — a rounded square with an
+icon, a level and a name — and takes it away again, so a brightness key has
+something to show for itself without a shell's own on-screen display:
+
+#+begin_src scheme
+(gna! #:hud-position 'top-right   ; where the card sits
+      #:hud-size 148             ; the square it is drawn in, in pixels
+      #:hud-timeout 1400         ; how long it stays, in milliseconds
+      #:no-hud? #f)              ; #t turns every HUD off
+#+end_src
+
+Nothing has to be configured to use one.  The command line asks for a HUD, and
+its arguments are the whole vocabulary:
+
+#+begin_src sh
+gna --hud brightness 40          # a level from 0 to 100
+gna --hud volume 65 AirPods      # ...and a line under the name
+gna --hud microphone mute        # a mute, instead of a level
+gna --hud backlight 20
+gna --hud dnd                    # the state do-not-disturb is in
+gna --hud recording 0            # any other word: a card of its own
+#+end_src
+
+The kinds Gná knows are =brightness=, =volume= (=sound= and =audio= read the
+same way), =microphone= (=mic=), =backlight= (=keyboard=) and =dnd=; every other
+word is a generic card, which shows a monogram unless the request brings an icon
+of its own.  Absolute numbers are what a keybinding already computes, so wiring
+one up is a line in the file that changes the level:
+
+#+begin_src conf
+# Sway: brightness and volume keys that say what they did
+bindsym XF86MonBrightnessUp exec brightnessctl set 5%+ && gna --hud brightness "$(brightnessctl -m | cut -d, -f4 | tr -d %)"
+bindsym XF86AudioRaiseVolume exec wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%+ && gna --hud volume "$(wpctl get-volume @DEFAULT_AUDIO_SINK@ | awk '{printf "%d", $2 * 100}')"
+bindsym XF86AudioMute exec wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle && gna --hud volume mute
+#+end_src
+
+A script that already knows its own numbers can skip the command line and call
+the control interface; =ShowHud= takes the kind, the level (=−1= for "no level"),
+a detail line and whether the thing is muted:
+
+#+begin_src sh
+gdbus call --session --dest org.freedesktop.Notifications \
+  --object-path /org/jointhefreeworld/gna/Control \
+  --method org.jointhefreeworld.gna.Control.ShowHud "volume" 40 "" false
+#+end_src
+
+Four things are deliberate:
+
+1. *A HUD is not a notification.*  It is never stored, never counted as unread
+   and never restored: the card is gone in a second, and the centre is for things
+   you have to read later.
+2. *Do not disturb does not hide it.*  DND silences clients, and a HUD is you
+   talking to your own machine.  (The do-not-disturb card itself could hardly be
+   suppressed by do-not-disturb.)
+3. *No sound.*  A key that changes the volume has already made its own, and
+   =#:sound= is about notifications.
+4. *Gná does not read your volume or your backlight.*  It has no audio stack and
+   no sysfs daemon: the program that changes the level is the one that knows the
+   number, and it tells Gná.  That is why the keybinding above pipes
+   =brightnessctl= into =gna= rather than asking Gná to measure anything.
+
+The daemon uses the same card where a notification would be the wrong shape: the
+do-not-disturb switch reports the state it ended up in — from the centre's
+button, a keybinding on =gna --dnd toggle=, or a script calling =SetDnd= — and an
+explicit =gna --reload= says whether the settings file was read or raised.
+
 ** A burst is one notification
 
 Clients repeat themselves: a chat client sends the same "hello world" four
@@ -999,6 +1109,8 @@ override any of them:
 | =.gna-toast-stack=, =.gna-toast= | The corner stack (transparent) and one toast (the surface; also =.critical=) |
 | =.gna-toast-new= | A toast on the rebuild that added it, where the fade-in happens |
 | =.gna-toast-progress=, =.gna-toast-progress-fill= | Lifetime track and its fill |
+| =.gna-hud=, =.gna-hud.muted= | The HUD card, and the card whose thing is muted (or a do-not-disturb that is on) |
+| =.gna-hud-icon=, =.gna-hud-monogram=, =.gna-hud-value=, =.gna-hud-bar=, =.gna-hud-bar-fill=, =.gna-hud-label=, =.gna-hud-detail=, =.gna-hud-new= | The HUD's picture, number, level and names, and the fade a card that was away arrives with |
 | =.gna-progress=, =.gna-progress-fill= | The client's own =value= progress bar |
 | =.gna-repeat-count= | The =×N= badge a folded burst carries |
 | =.gna-panel-empty=, =.gna-empty-badge=, =.gna-panel-empty-icon=, =.gna-panel-empty-title=, =.gna-panel-empty-hint= | The empty state |
@@ -1039,7 +1151,7 @@ needs no display:
 
 #+begin_src sh
 $ gna --print-config --config ./settings.scm
-gna 0.7.2 settings
+gna 0.8.0 settings
 config: ./settings.scm
 style-css: ./style.css
 foreground: #ebdbb2
@@ -1067,6 +1179,10 @@ sound: -
 sound-player: -
 sound-min-interval: 2000
 coalesce-window: 1000
+hud: true
+hud-timeout: 1400
+hud-size: 148
+hud-position: top-right
 rules: 2
 rule 1: app-name="discord" summary="*typing*" => ignore
 rule 2: match-urgency=critical => sticky
@@ -1233,6 +1349,8 @@ A short tour, for the curious and for contributors:
 | =src/control.rs=                    | The control interface: methods, their answers, the JSON a script reads |
 | =src/stylesheet.rs=                 | Everything a surface is painted with: tokens, surfaces, radii, stock CSS |
 | =src/sound.rs=                      | Finding a sound, choosing a player, playing it without waiting, debouncing |
+| =src/hud.rs=                        | The brightness/volume card: kinds, icons, levels, the one HUD window   |
+| =src/surface.rs=                    | How a window is made and where it sits: layer, monitor, edges, margins |
 | =assets/sounds/=                    | The two sounds Gná ships, generated by =scripts/generate-sounds.py=     |
 | =src/center.rs=                     | Grouping, search and filters, toast queue and timers, layer surfaces  |
 | =scheme/gna/config.scm=             | The settings language: =(gna!=), =(gna-rule)=, =(gna-settings)=       |
@@ -1255,6 +1373,9 @@ The pieces are separate on purpose, and the seams are where the system is:
 - *The layers do not need layer shell.*  =center.rs= asks
   =layer_shell_available()=; without the protocol, or without the crate, both
   windows are ordinary windows and everything else works.
+- *The HUD does not need a shell's own OSD.*  =hud.rs= is a request
+  (a kind, a level, a detail) and one window; the program that changes the
+  brightness is the one that knows the number, and it tells Gná.
 
 =gná= is one crate with a library half and a binary half.  Two Cargo features
 decide which optional systems it is built against, and both are on by default:
@@ -1288,7 +1409,8 @@ records are skipped instead of taking the daemon down.
 
 Reloading is a read, not a restart: the watch reshapes the =Settings= value, the
 service takes the new timeout, the centre takes the palette, position and limit,
-and the widgets are redrawn in place.
+the HUD takes its corner, size and lifetime, and the widgets are redrawn in
+place.
 
 ** The settings language
 

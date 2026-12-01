@@ -19,12 +19,14 @@ pub mod format;
 #[cfg(feature = "guile")]
 pub mod guile;
 pub mod history;
+pub mod hud;
 pub mod notifications;
 pub mod rules;
 pub mod scheme;
 pub mod settings;
 pub mod sound;
 pub mod stylesheet;
+mod surface;
 
 pub use center::NotificationCenter;
 pub use notifications::NotificationService;

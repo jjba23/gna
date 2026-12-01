@@ -28,10 +28,11 @@ use gtk::glib;
 use gtk::prelude::*;
 use gtk4 as gtk;
 #[cfg(feature = "layer-shell")]
-use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
+use gtk4_layer_shell::{Edge, KeyboardMode, LayerShell};
 
 use crate::Style;
 use crate::format;
+use crate::hud;
 use crate::notifications::{
     Notification, NotificationEvent, NotificationEventSubscription, NotificationService,
 };
@@ -40,6 +41,7 @@ use crate::settings::{DEFAULT_MARGIN, DEFAULT_PANEL_WIDTH, DEFAULT_TOAST_WIDTH};
 use crate::stylesheet::{
     BASE_CSS, TOAST_SURFACE_CSS, css_radius_rules, css_surface_rules, css_tokens, css_window_rules,
 };
+use crate::surface;
 use crate::{SurfaceLayer, ToastPosition, widget_id};
 
 /// How many toasts the corner shows when a settings file does not say.
@@ -408,6 +410,9 @@ struct State {
     /// Whether the windows have become layer surfaces yet: until they have,
     /// anchoring and margins would only produce warnings.
     layered: bool,
+    /// The do-not-disturb state the HUD has already announced, so the card is
+    /// drawn when the switch moves and not on every store change.
+    last_dnd: bool,
 }
 
 /// One toast's lifetime.  `remaining_ms` is authoritative while paused and is
@@ -453,7 +458,7 @@ impl NotificationCenter {
         service: &NotificationService,
         settings: &Settings,
     ) -> Self {
-        let panel_window = surface_window(application, "notifications", "Gná notifications");
+        let panel_window = surface::window(application, "notifications", "Gná notifications");
         let panel = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let header = gtk::Box::new(gtk::Orientation::Vertical, 10);
         let top = gtk::Box::new(gtk::Orientation::Horizontal, 10);
@@ -542,7 +547,7 @@ impl NotificationCenter {
         panel.append(&body);
         panel_window.set_child(Some(&panel));
 
-        let toast_window = surface_window(application, "toasts", "Gná toasts");
+        let toast_window = surface::window(application, "toasts", "Gná toasts");
         let toast_stack = gtk::Box::new(gtk::Orientation::Vertical, 8);
 
         toast_stack.add_css_class("gna-toast-stack");
@@ -588,6 +593,7 @@ impl NotificationCenter {
             ),
             last_sound: None,
             layered: false,
+            last_dnd: service.has_dnd(),
         }));
         let center = Self { inner };
 
@@ -811,7 +817,7 @@ impl NotificationCenter {
 
         #[cfg(feature = "layer-shell")]
         {
-            let wanted = layer_of(layer);
+            let wanted = surface::layer_of(layer);
 
             panel.set_layer(wanted);
             toast.set_layer(wanted);
@@ -819,7 +825,7 @@ impl NotificationCenter {
             // No monitor named means the compositor decides which output the
             // surface belongs on, which is the behaviour every other setting
             // had before there was an `#:output`.
-            let monitor = monitor_for(output.as_deref());
+            let monitor = surface::monitor_for(output.as_deref());
 
             panel.set_monitor(monitor.as_ref());
             toast.set_monitor(monitor.as_ref());
@@ -837,9 +843,9 @@ impl NotificationCenter {
             panel.set_margin(Edge::Left, margin);
             panel.set_margin(Edge::Right, margin);
 
-            place_toast(&toast, position, margin, style.top_margin);
+            surface::place(&toast, position, margin, style.top_margin);
 
-            let height = monitor_height(output.as_deref(), 800);
+            let height = surface::monitor_height(output.as_deref(), 800);
 
             panel.set_default_size(
                 self.inner.borrow().panel_width,
@@ -884,7 +890,7 @@ impl NotificationCenter {
             let output = self.inner.borrow().output.clone();
             let width = self.inner.borrow().panel_width;
             let toast_width = self.inner.borrow().toast_width;
-            let height = monitor_height(output.as_deref(), 800);
+            let height = surface::monitor_height(output.as_deref(), 800);
 
             // A normal window has to stop somewhere; leave room for whatever
             // panel or dock the session has, and let the scroller do the rest.
@@ -1008,6 +1014,27 @@ impl NotificationCenter {
 
         button.set_active(dnd);
         self.inner.borrow_mut().updating_dnd = false;
+
+        // A do-not-disturb switch you cannot see the state of is a switch you
+        // cannot trust, so the change is answered with a HUD.  It does not
+        // matter where the toggle came from -- the centre's button, a
+        // keybinding on `gna --dnd toggle`, or a script calling `SetDnd` --
+        // and it is deliberately not a notification: the state is not history.
+        let changed = {
+            let mut state = self.inner.borrow_mut();
+
+            if state.last_dnd == dnd {
+                false
+            } else {
+                state.last_dnd = dnd;
+
+                true
+            }
+        };
+
+        if changed {
+            hud::show(hud::for_do_not_disturb(dnd));
+        }
 
         // Turning do-not-disturb on dismisses what is already waiting in the
         // corner; the history keeps it.
@@ -1980,13 +2007,15 @@ impl NotificationCenter {
         // after it.  The generated surfaces use plain class selectors for that
         // reason -- an id-qualified selector would beat a user's `.gna-card`.
         let sheet = format!(
-            "{}\n{BASE_CSS}\n{}{}\n{}\n{}\n{}\n{}",
+            "{}\n{BASE_CSS}\n{}{}{}\n{}\n{}\n{}\n{}\n{}",
             css_tokens(style),
             css_window_rules(&widget_id("notifications")),
             css_window_rules(&widget_id("toasts")),
+            css_window_rules(&widget_id("hud")),
             css_radius_rules(style),
             css_surface_rules(style, "gna-panel", None),
             css_surface_rules(style, "gna-toast", Some(TOAST_SURFACE_CSS)),
+            css_surface_rules(style, "gna-hud", None),
             style.css.as_deref().unwrap_or("")
         );
         let css = gtk::CssProvider::new();
@@ -2030,92 +2059,6 @@ impl Drop for State {
         self.panel_window.destroy();
         self.toast_window.destroy();
     }
-}
-
-/// The monitor a settings file named, by connector (`eDP-1`, `HDMI-A-1`).
-/// Nothing is answered for a name that is not there: a connector that vanished
-/// with a dock is not a reason to draw nowhere, and no monitor at all is the
-/// compositor's choice, which is what an unset `#:output` means.
-fn monitor_for(output: Option<&str>) -> Option<gdk::Monitor> {
-    let name = output?;
-    let display = gdk::Display::default()?;
-    let monitors = display.monitors();
-
-    for index in 0..monitors.n_items() {
-        let Some(monitor) = monitors.item(index).and_downcast::<gdk::Monitor>() else {
-            continue;
-        };
-
-        if monitor.connector().as_deref() == Some(name) {
-            return Some(monitor);
-        }
-    }
-
-    None
-}
-
-fn default_monitor() -> Option<gdk::Monitor> {
-    gdk::Display::default()?
-        .monitors()
-        .item(0)
-        .and_downcast::<gdk::Monitor>()
-}
-
-fn monitor_height(output: Option<&str>, fallback: i32) -> i32 {
-    monitor_for(output)
-        .or_else(default_monitor)
-        .map(|monitor| monitor.geometry().height())
-        .unwrap_or(fallback)
-}
-
-/// The edge anchors and margins that put the stack where `position` says.  A
-/// centred position anchors one horizontal edge and no other, which is how a
-/// layer surface asks the compositor to centre it.
-#[cfg(feature = "layer-shell")]
-fn place_toast(
-    toast: &gtk::ApplicationWindow,
-    position: ToastPosition,
-    margin: i32,
-    top_margin: i32,
-) {
-    let top = position.is_top();
-    let bar = if top { margin + top_margin } else { margin };
-
-    toast.set_anchor(Edge::Top, top);
-    toast.set_anchor(Edge::Bottom, !top);
-    toast.set_anchor(Edge::Left, position.is_left());
-    toast.set_anchor(Edge::Right, position.is_right());
-    toast.set_margin(Edge::Top, if top { bar } else { margin });
-    toast.set_margin(Edge::Bottom, if top { margin } else { bar });
-    toast.set_margin(Edge::Left, margin);
-    toast.set_margin(Edge::Right, margin);
-}
-
-#[cfg(feature = "layer-shell")]
-fn layer_of(layer: SurfaceLayer) -> Layer {
-    match layer {
-        SurfaceLayer::Background => Layer::Background,
-        SurfaceLayer::Bottom => Layer::Bottom,
-        SurfaceLayer::Top => Layer::Top,
-        SurfaceLayer::Overlay => Layer::Overlay,
-    }
-}
-
-fn surface_window(
-    application: &gtk::Application,
-    name: &str,
-    title: &str,
-) -> gtk::ApplicationWindow {
-    let window = gtk::ApplicationWindow::builder()
-        .application(application)
-        .title(title)
-        .build();
-
-    window.set_widget_name(&widget_id(name));
-    window.add_css_class("gna-surface");
-    window.set_decorated(false);
-
-    window
 }
 
 fn panel_button(icon: &str, tooltip: &str) -> gtk::Button {

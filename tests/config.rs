@@ -68,6 +68,10 @@ fn main() {
  #:sound-player "paplay"
  #:sound-min-interval 3000
  #:coalesce-window 500
+ #:no-hud? #t
+ #:hud-timeout 2000
+ #:hud-size 160
+ #:hud-position 'bottom-right
  #:rules (list (gna-rule #:app-name "notify-send"
                         #:summary "*build*"
                         #:ignore? #t)
@@ -120,6 +124,12 @@ fn main() {
     assert_eq!(full.sound_player.as_deref(), Some("paplay"));
     assert_eq!(full.sound_min_interval, 3_000);
     assert_eq!(full.coalesce_window, 500);
+    // The HUD is a keybinding's feedback, and a file can turn it off, resize
+    // it, re-time it and move it to a corner of its own.
+    assert!(!full.hud);
+    assert_eq!(full.hud_timeout, 2_000);
+    assert_eq!(full.hud_size, 160);
+    assert_eq!(full.hud_position, ToastPosition::BottomRight);
     assert!(full.warnings.is_empty(), "{:?}", full.warnings);
 
     // Rules arrive in the order the file wrote them, criteria and decisions
@@ -264,6 +274,10 @@ fn main() {
     assert!(printed.contains("sound-player: paplay\n"));
     assert!(printed.contains("sound-min-interval: 3000\n"));
     assert!(printed.contains("coalesce-window: 500\n"));
+    assert!(printed.contains("hud: false\n"));
+    assert!(printed.contains("hud-timeout: 2000\n"));
+    assert!(printed.contains("hud-size: 160\n"));
+    assert!(printed.contains("hud-position: bottom-right\n"));
     assert!(printed.contains("rules: 3\n"));
     assert!(printed.contains("rule 1: app-name=\"notify-send\" summary=\"*build*\" => ignore\n"));
     assert!(printed.contains("rule 2: match-urgency=critical => sticky\n"));

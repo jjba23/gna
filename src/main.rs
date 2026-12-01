@@ -25,6 +25,7 @@ use gtk::prelude::*;
 use gtk4 as gtk;
 
 use gna::history;
+use gna::hud::{self, Hud, HudSurface};
 use gna::notifications::{NotificationEvent, NotificationEventSubscription};
 use gna::settings::{self, Settings};
 use gna::{NotificationCenter, NotificationService, VERSION, control};
@@ -52,6 +53,11 @@ Control the daemon that is already running (no display, no second daemon):
   --count              Print \"total unread\" for the running daemon
   --list               Print the running daemon's notifications as JSON
   --reload             Re-read the settings file in the running daemon
+
+  --hud KIND [LEVEL] [DETAIL]  Show an on-screen HUD for a keybinding:
+                     KIND is brightness, volume, microphone, backlight, dnd
+                     or any other word, LEVEL is 0-100, mute or unmute,
+                     and DETAIL is a line under the name (\"AirPods\").
 
 Gná reads its own settings with libguile.  A file that says nothing gets the
 built-in palette, a file that raises is reported and the daemon keeps what it
@@ -86,6 +92,9 @@ enum ControlCommand {
     Count,
     List,
     Reload,
+    /// One HUD, already read from the command line: the control interface
+    /// carries it as `ShowHud(s i s b)`.
+    Hud(Hud),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -223,7 +232,7 @@ fn main() -> ExitCode {
 
 fn parse_options(arguments: &[String]) -> Result<Options, String> {
     let mut options = Options::default();
-    let mut args = arguments.iter();
+    let mut args = arguments.iter().peekable();
 
     while let Some(argument) = args.next() {
         match argument.as_str() {
@@ -279,12 +288,75 @@ fn parse_options(arguments: &[String]) -> Result<Options, String> {
             "--count" => options.control = Some(ControlCommand::Count),
             "--list" => options.control = Some(ControlCommand::List),
             "--reload" => options.control = Some(ControlCommand::Reload),
+            // One HUD for a keybinding: `gna --hud volume 40`,
+            // `gna --hud microphone mute`, `gna --hud dnd`.
+            "--hud" => options.control = Some(ControlCommand::Hud(parse_hud(&mut args)?)),
             "-h" | "--help" | "-V" | "--version" => {}
             other => return Err(format!("unknown option '{other}'")),
         }
     }
 
     Ok(options)
+}
+
+/// Read one `--hud KIND [LEVEL] [DETAIL]` request.
+///
+/// The kind is any word Gná knows (`brightness`, `volume`, `microphone`,
+/// `backlight`, `dnd`) or any word at all, which becomes a generic card.  The
+/// level is a percentage, `mute` or `unmute`; the detail is a free line under
+/// the name, and is optional.  A token that starts with `--` is the next flag,
+/// not a value, so `gna --hud dnd --count` asks for a HUD and a count.
+fn parse_hud<'a, I>(args: &mut std::iter::Peekable<I>) -> Result<Hud, String>
+where
+    I: Iterator<Item = &'a String>,
+{
+    let kind = args
+        .next()
+        .ok_or_else(|| {
+            "--hud needs a kind (brightness, volume, microphone, backlight, dnd or any word)"
+                .to_owned()
+        })?
+        .clone();
+    let mut value = -1i32;
+    let mut muted = false;
+
+    if let Some(level) = args
+        .peek()
+        .map(|token| token.as_str())
+        .filter(|token| !token.starts_with("--"))
+    {
+        match level {
+            "mute" | "muted" => {
+                muted = true;
+                value = 0;
+            }
+            "unmute" | "unmuted" => muted = false,
+            other => {
+                value = other.parse::<i32>().map_err(|_| {
+                    format!("--hud wants a level from 0 to 100, mute or unmute (got '{other}')")
+                })?;
+            }
+        }
+
+        args.next();
+    }
+
+    let detail = args
+        .peek()
+        .map(|token| token.as_str())
+        .filter(|token| !token.starts_with("--"))
+        .map(|token| token.to_owned());
+
+    if detail.is_some() {
+        args.next();
+    }
+
+    Ok(hud::from_parts(
+        &kind,
+        value,
+        detail.as_deref().unwrap_or_default(),
+        muted,
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -369,6 +441,23 @@ fn run_control(command: &ControlCommand) -> ExitCode {
             Ok(_) => ExitCode::SUCCESS,
             Err(message) => control_error(&message),
         },
+        ControlCommand::Hud(hud) => {
+            let parameters = (
+                hud.kind.name(),
+                hud.value.map_or(-1, i32::from),
+                hud.detail.clone().unwrap_or_default(),
+                hud.muted,
+            )
+                .to_variant();
+
+            match control::call("ShowHud", Some(&parameters)) {
+                // A HUD draws nothing of its own: the daemon's answer is the
+                // whole output, and a keybinding wants no output at all.
+                Ok(value) if control::one::<bool>(&value).unwrap_or(false) => ExitCode::SUCCESS,
+                Ok(_) => control_error("HUDs are off in this session (#:no-hud? #t)"),
+                Err(message) => control_error(&message),
+            }
+        }
     }
 }
 
@@ -429,11 +518,14 @@ fn use_config(path: &Path) -> bool {
 /// Read the settings file and apply it.  A file that cannot be read is
 /// reported and what the daemon already had stays in force, so a half-written
 /// save never takes the look -- or the notifications -- away.
-fn reload_settings() {
+///
+/// Answer whether the file was read: a broken save answers no, which is what
+/// the reload HUD and `--print-config` both report.
+fn reload_settings() -> bool {
     let Some(path) = CONFIG.with(|current| current.borrow().clone()) else {
         apply_settings(current_settings());
 
-        return;
+        return false;
     };
 
     match settings::load(&path) {
@@ -446,10 +538,14 @@ fn reload_settings() {
                 // the one being watched, so the set of watches follows it.
                 watch_config();
             }
+
+            true
         }
         Err(message) => {
             report_once(&format!("{message}; keeping the previous settings"));
             apply_settings(current_settings());
+
+            false
         }
     }
 }
@@ -501,6 +597,10 @@ fn apply_settings(mut settings: Settings) -> bool {
 
     if let Some(center) = CENTER.with(|slot| slot.borrow().clone()) {
         center.apply_settings(&settings);
+    }
+
+    if let Some(hud) = HudSurface::current() {
+        hud.apply_settings(&settings);
     }
 
     true
@@ -628,7 +728,9 @@ fn watch_config() {
                 }
             };
 
-        monitor.connect_changed(|_, _, _, _| reload_settings());
+        monitor.connect_changed(|_, _, _, _| {
+            reload_settings();
+        });
         monitors.push(monitor);
     }
 
@@ -731,6 +833,12 @@ fn activate(application: &gtk::Application) {
     NotificationCenter::install(Some(center.clone()));
     CENTER.with(|slot| *slot.borrow_mut() = Some(center.clone()));
 
+    // The HUD is the third surface: the square card a brightness or volume key
+    // asks for.  It is created once, hidden, and shown on demand -- by a
+    // `ShowHud` control call, by `gna --hud`, or by the daemon's own
+    // do-not-disturb and reload cards.
+    HudSurface::install(Some(HudSurface::new(application, &settings)));
+
     // The control interface's two application-shaped commands.  They are added
     // here, after the early return above, so a forwarded invocation does not add
     // them a second time.
@@ -745,7 +853,16 @@ fn activate(application: &gtk::Application) {
 
     let reload_action = gio::SimpleAction::new(control::RELOAD_ACTION, None);
 
-    reload_action.connect_activate(|_, _| reload_settings());
+    reload_action.connect_activate(|_, _| {
+        // A keybinding that re-reads the settings would otherwise be silent.
+        // The HUD says what happened: the file was read, or it raised and the
+        // daemon kept the settings it had.
+        if reload_settings() {
+            hud::show(Hud::generic("Settings reloaded").with_icon("emblem-ok-symbolic"));
+        } else {
+            hud::show(Hud::generic("Settings error").with_icon("dialog-warning-symbolic"));
+        }
+    });
     application.add_action(&reload_action);
 
     if show {
@@ -778,4 +895,96 @@ fn usage_error(message: &str) -> ExitCode {
     eprintln!("gna: {message}; try --help");
 
     ExitCode::from(2)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ControlCommand, DndMode, parse_options};
+    use gna::hud::{Hud, HudKind};
+
+    fn arguments(tokens: &[&str]) -> Vec<String> {
+        tokens.iter().map(|token| (*token).to_owned()).collect()
+    }
+
+    fn hud(tokens: &[&str]) -> Hud {
+        match parse_options(&arguments(tokens))
+            .expect("the flags parse")
+            .control
+        {
+            Some(ControlCommand::Hud(hud)) => hud,
+            other => panic!("expected one HUD, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_hud_flag_reads_its_kind_level_and_detail() {
+        assert_eq!(
+            hud(&["--hud", "volume", "40"]),
+            Hud::new(HudKind::Volume).with_value(40)
+        );
+        assert_eq!(
+            hud(&["--hud", "microphone", "mute"]),
+            Hud::new(HudKind::Microphone).with_value(0).mute()
+        );
+        assert_eq!(hud(&["--hud", "dnd"]), Hud::new(HudKind::DoNotDisturb));
+        assert_eq!(
+            hud(&["--hud", "brightness", "10", "eDP-1"]),
+            Hud::new(HudKind::Brightness)
+                .with_value(10)
+                .with_detail("eDP-1")
+        );
+        // Any word at all is a card of its own.
+        assert_eq!(
+            hud(&["--hud", "recording", "0"]),
+            Hud::new(HudKind::Generic("Recording".to_owned())).with_value(0)
+        );
+    }
+
+    #[test]
+    fn a_hud_flag_does_not_swallow_the_next_flag() {
+        let options =
+            parse_options(&arguments(&["--hud", "volume", "40", "--list"])).expect("parse");
+
+        assert_eq!(options.control, Some(ControlCommand::List));
+        // A detail follows a level, so the grammar stays unambiguous.
+        assert_eq!(
+            parse_options(&arguments(&["--hud", "volume", "40", "AirPods"]))
+                .expect("parse")
+                .control,
+            Some(ControlCommand::Hud(
+                Hud::new(HudKind::Volume)
+                    .with_value(40)
+                    .with_detail("AirPods")
+            ))
+        );
+        // Without a level there is nothing for a detail to follow.
+        assert_eq!(
+            parse_options(&arguments(&["--hud", "dnd"]))
+                .expect("parse")
+                .control,
+            Some(ControlCommand::Hud(Hud::new(HudKind::DoNotDisturb)))
+        );
+    }
+
+    #[test]
+    fn a_hud_flag_that_makes_no_sense_is_a_usage_error() {
+        assert!(parse_options(&arguments(&["--hud"])).is_err());
+        assert!(parse_options(&arguments(&["--hud", "volume", "loud"])).is_err());
+    }
+
+    #[test]
+    fn the_other_control_flags_still_parse() {
+        assert_eq!(
+            parse_options(&arguments(&["--dnd", "toggle"]))
+                .expect("parse")
+                .control,
+            Some(ControlCommand::Dnd(DndMode::Toggle))
+        );
+        assert_eq!(
+            parse_options(&arguments(&["--count"]))
+                .expect("parse")
+                .control,
+            Some(ControlCommand::Count)
+        );
+    }
 }

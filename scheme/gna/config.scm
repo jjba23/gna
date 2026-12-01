@@ -121,6 +121,15 @@
                (sound-player #f)
                (sound-min-interval #f)
                (coalesce-window #f)
+               ;; The HUD: the small square card a brightness or volume key
+               ;; asks for.  `#:no-hud? #t` turns every one of them off,
+               ;; including the daemon's own do-not-disturb and reload cards.
+               ;; It is a positive switch for the same reason `#:ephemeral?`
+               ;; is: `#f` already means "unset" in this language.
+               (no-hud? #f)
+               (hud-timeout #f)
+               (hud-size #f)
+               (hud-position #f)
                ;; The centre's own behaviour.
                (do-not-disturb? #f)
                (timeout #f)
@@ -156,6 +165,10 @@
               (cons 'sound-player sound-player)
               (cons 'sound-min-interval sound-min-interval)
               (cons 'coalesce-window coalesce-window)
+              (cons 'no-hud? no-hud?)
+              (cons 'hud-timeout hud-timeout)
+              (cons 'hud-size hud-size)
+              (cons 'hud-position hud-position)
               (cons 'do-not-disturb? do-not-disturb?)
               (cons 'timeout timeout)
               (cons 'max-toasts max-toasts)

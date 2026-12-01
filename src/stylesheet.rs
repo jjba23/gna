@@ -448,6 +448,67 @@ pub(crate) const BASE_CSS: &str = "
     .gna-toast {
         padding: 12px 14px;
     }
+    /* The HUD is the small square card a brightness or volume key asks for:
+       an icon, a level and a name, centred in a square that is a surface of
+       its own.  It is not a toast -- it never stacks, never waits for a click
+       and never carries a close button. */
+    .gna-hud {
+        padding: 18px;
+    }
+    .gna-hud-icon {
+        opacity: 0.92;
+        color: @gna_fg;
+    }
+    .gna-hud-monogram {
+        color: @gna_accent;
+        font-weight: 800;
+    }
+    .gna-hud-value {
+        font-weight: 800;
+        font-size: 1.6em;
+        letter-spacing: -0.3px;
+    }
+    .gna-hud-bar {
+        min-height: 8px;
+        padding: 0;
+        border: none;
+        border-radius: 999px;
+        background: alpha(@gna_fg, 0.10);
+    }
+    .gna-hud-bar-fill {
+        min-height: 8px;
+        padding: 0;
+        border: none;
+        border-radius: 999px;
+        background: @gna_accent;
+    }
+    /* A muted HUD says the word instead of drawing a fraction, and the accent
+       gives way to the quiet foreground colour. */
+    .gna-hud.muted .gna-hud-value {
+        color: alpha(@gna_fg, 0.75);
+    }
+    .gna-hud-label {
+        font-size: 0.82em;
+        font-weight: 600;
+        opacity: 0.62;
+    }
+    .gna-hud-detail {
+        font-size: 0.74em;
+        opacity: 0.42;
+    }
+    /* Only a HUD that was away fades in; one that a held key keeps updating
+       stays still, so a brightness sweep does not blink. */
+    .gna-hud-new {
+        animation: gna-hud-in 160ms ease-out;
+    }
+    @keyframes gna-hud-in {
+        from {
+            opacity: 0;
+        }
+        to {
+            opacity: 1;
+        }
+    }
     /* Only a toast that has just arrived fades in; the class is added for one
        rebuild and never again, so the ones already in the corner stay still. */
     .gna-toast-new {

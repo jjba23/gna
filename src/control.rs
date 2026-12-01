@@ -53,6 +53,13 @@ const XML: &str = "<node>
     <method name='RestoreLast'>
       <arg type='u' name='id' direction='out'/>
     </method>
+    <method name='ShowHud'>
+      <arg type='s' name='kind' direction='in'/>
+      <arg type='i' name='value' direction='in'/>
+      <arg type='s' name='detail' direction='in'/>
+      <arg type='b' name='muted' direction='in'/>
+      <arg type='b' name='shown' direction='out'/>
+    </method>
     <method name='ToggleCentre'/>
     <method name='Reload'/>
   </interface>
@@ -148,6 +155,23 @@ fn handle(
         "RestoreLast" => {
             invocation.return_value(Some(&(service.restore_last(),).to_variant()));
         }
+        // The HUD is not a notification and is not stored: a brightness key
+        // asks for a card, not for something to read later.  The answer says
+        // whether one was drawn, so a script can tell a session with `#:no-hud? #t`
+        // from one that showed it.
+        "ShowHud" => {
+            let Some((kind, value, detail, muted)) =
+                parameters.get::<(String, i32, String, bool)>()
+            else {
+                invocation.return_error(gio::DBusError::InvalidArgs, "ShowHud needs (s i s b)");
+
+                return;
+            };
+            let hud = hud_for(service, &kind, value, &detail, muted);
+            let shown = crate::hud::show(hud);
+
+            invocation.return_value(Some(&(shown,).to_variant()));
+        }
         "ToggleCentre" => {
             activate(TOGGLE_ACTION);
             invocation.return_value(None);
@@ -162,6 +186,31 @@ fn handle(
                 &format!("gna does not implement {method}"),
             );
         }
+    }
+}
+
+/// The HUD a `ShowHud` call asks for.  A caller that asks for the
+/// do-not-disturb card without saying which state the session is in means the
+/// daemon's own: the useful answer is the state that is actually in force.
+fn hud_for(
+    service: &NotificationService,
+    kind: &str,
+    value: i32,
+    detail: &str,
+    muted: bool,
+) -> crate::hud::Hud {
+    let hud = crate::hud::from_parts(kind, value, detail, muted);
+
+    if hud.kind != crate::hud::HudKind::DoNotDisturb {
+        return hud;
+    }
+
+    match hud.detail.as_deref() {
+        // Nothing said: the state the session is in is the useful answer.
+        None => crate::hud::for_do_not_disturb(service.has_dnd()),
+        // The caller named the state, and "On" is the engaged card.
+        Some("On") => hud.mute(),
+        Some(_) => hud,
     }
 }
 
