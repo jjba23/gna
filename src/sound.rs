@@ -100,11 +100,15 @@ pub fn sound_directories() -> Vec<PathBuf> {
         candidates.push(prefix.join("share/gna/sounds"));
     }
 
-    candidates.push(PathBuf::from("/usr/local/share/gna/sounds"));
-    candidates.push(PathBuf::from("/usr/share/gna/sounds"));
-
+    // A development build finds the checkout's own sounds, which is where they
+    // are written, and before any installed copy: a test or a session that runs
+    // from the checkout must hear the sounds this tree ships, not the ones a
+    // package installed months ago.  The same order `scheme_paths` keeps.
     #[cfg(debug_assertions)]
     candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/sounds"));
+
+    candidates.push(PathBuf::from("/usr/local/share/gna/sounds"));
+    candidates.push(PathBuf::from("/usr/share/gna/sounds"));
 
     let mut directories = Vec::new();
 

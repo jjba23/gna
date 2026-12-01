@@ -106,10 +106,15 @@ fn main() {
     // A shipped sound is found by name: the checkout's assets are on the
     // search path in a debug build, exactly as the Scheme module is.
     assert_eq!(full.sound.as_deref(), Some("chime"));
+    // The name resolves to a file called chime.wav — the checkout's copy in a
+    // development build, an installed one when this runs from a package build
+    // root.  Asserting either path would make the test a report on the machine
+    // it happens to run on, which is how a package build broke once.
     assert!(
         full.sound_file
             .as_deref()
-            .is_some_and(|path| path.ends_with("assets/sounds/chime.wav")),
+            .is_some_and(|path| path.file_name() == Some("chime.wav".as_ref())
+                && path.is_file()),
         "{:?}",
         full.sound_file
     );
