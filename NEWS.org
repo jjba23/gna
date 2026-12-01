@@ -4,6 +4,20 @@
 All notable changes to Gná. Changes are listed per release, and within each
 release under what was added, changed or verified.
 
+** v0.7.2 (2026-12-01)
+
+*** Fixed
+
+- *A package build on a machine that already has Gná installed runs its tests
+  again.*  The configuration test asserted that =#:sound "chime"= resolves to
+  the checkout's =assets/sounds/chime.wav=, which is only true when no copy of
+  the sounds is installed: the RPM =%check= on a host with them in
+  =/usr/share/gna/sounds= resolved the name to the installed file and failed the
+  build.  A development build now looks for sounds in its own =assets/sounds=
+  before the system directories — the order =scheme_paths= has always kept for
+  the Scheme module, so a checkout tests what it ships — and the test asserts
+  that a file called =chime.wav= exists rather than one particular path.
+
 ** v0.7.1 (2026-12-01)
 
 *** Fixed

@@ -113,8 +113,7 @@ fn main() {
     assert!(
         full.sound_file
             .as_deref()
-            .is_some_and(|path| path.file_name() == Some("chime.wav".as_ref())
-                && path.is_file()),
+            .is_some_and(|path| path.file_name() == Some("chime.wav".as_ref()) && path.is_file()),
         "{:?}",
         full.sound_file
     );
