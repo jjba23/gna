@@ -4,6 +4,57 @@
 All notable changes to Gná. Changes are listed per release, and within each
 release under what was added, changed or verified.
 
+** v0.6.0 (2026-12-01)
+
+*** Added
+
+- *The layout is yours.*  Four settings that used to be constants:
+  =#:toast-width= and =#:panel-width= (the toast and the centre are no longer
+  both 404), =#:margin= (the gap to the edge of the output), =#:layer=
+  (=overlay=, =top=, =bottom= or =background=), and =#:output=, a connector
+  name such as ="eDP-1"= that draws both surfaces on that monitor.  Unplugging
+  the named monitor falls back to the first one instead of drawing nowhere.
+  =#:position= also learned =top-center= and =bottom-center=: one edge is
+  anchored and the compositor centres the surface.  The centre follows the side
+  the corner is on, so a session whose notices live on the left gets a left
+  panel.
+
+- *Two Cargo features, so the optional systems really are optional.*  =guile=
+  (default) builds the Scheme settings language in; without it the daemon runs
+  on the built-in defaults and says that a file it was given was not read.
+  =layer-shell= (default) builds against gtk4-layer-shell; without it both
+  windows are ordinary windows.  Every combination builds and passes the test
+  suite, and the Debian, Arch, Void, RPM, Nix and Guix recipes still build the
+  full set.
+
+- *=contrib/=.*  Session-start, dinit, runit, s6 and (also) a systemd user unit,
+  as documents rather than installed files.
+
+*** Changed
+
+- *No systemd dependency anywhere, and one less in the packages.*  The Debian
+  package recommended =dbus-user-session=, which pulls systemd in on Debian;
+  it now recommends =dbus-daemon | dbus-session-bus=, because a session bus is
+  the only thing Gná needs and any implementation is fine.  The RPM spec, the
+  Arch PKGBUILD and the Void template install no units and declare no
+  service-manager dependency; the README says so, and says what Gná needs
+  instead: a bus, a compositor, nothing else.
+
+- *The tree is split along its seams.*  The value tree a settings file is read
+  into lives in =src/scheme.rs= (a plain enum, no interpreter), so the settings
+  reader is a pure function that is tested without Guile; the stylesheet moved
+  to =src/stylesheet.rs=, which is now the only module that writes CSS.  The
+  module map in the README says which piece needs which system.
+
+*** Verified
+
+- In a live niri session: =#:toast-width 520=, =#:panel-width 460=,
+  =#:margin 16=, =#:layer 'top=, =#:output "eDP-1"= and =#:position
+  'bottom-center= all take effect on a save, with the schema's =--print-config=
+  agreeing; =cargo test= passes with every combination of the two features, and
+  =cargo build --no-default-features= produces a daemon that runs on the
+  defaults.
+
 ** v0.5.0 (2026-12-01)
 
 *** Added

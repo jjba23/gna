@@ -20,20 +20,33 @@ path = "src/lib.rs"
 name = "gna"
 path = "src/main.rs"
 
+[features]
+# Everything a normal build has.  Turn one off for a smaller or more portable
+# binary: `--no-default-features --features guile` builds without layer shell
+# (plain windows), and `--no-default-features --features layer-shell` builds
+# without libguile (the built-in defaults, no Scheme file).
+default = ["guile", "layer-shell"]
+guile = ["dep:libc", "dep:pkg-config"]
+layer-shell = ["dep:gtk4-layer-shell"]
+
 [dependencies]
 gtk4 = { version = "0.11.5", features = ["v4_18"] }
-gtk4-layer-shell = "0.8.1"
-libc = "0.2"
+gtk4-layer-shell = { version = "0.8.1", optional = true }
+# The C types and the allocator the libguile boundary uses.
+libc = { version = "0.2", optional = true }
 
 [build-dependencies]
-pkg-config = "0.3"
+# Finds guile-3.0.pc, and only for a build that has the settings language.
+pkg-config = { version = "0.3", optional = true }
 
 [dev-dependencies]
 tempfile = "3"
 
 # Guile is global and thread-affine, so this test binary has its own main
-# instead of libtest's worker threads.
+# instead of libtest's worker threads.  It is the one test that needs the
+# settings language to be built in.
 [[test]]
 name = "config"
 path = "tests/config.rs"
 harness = false
+required-features = ["guile"]

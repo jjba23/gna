@@ -27,6 +27,7 @@ use gtk::gio;
 use gtk::glib;
 use gtk::prelude::*;
 use gtk4 as gtk;
+#[cfg(feature = "layer-shell")]
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
 use crate::Style;
@@ -35,15 +36,14 @@ use crate::notifications::{
     Notification, NotificationEvent, NotificationEventSubscription, NotificationService,
 };
 use crate::settings::Settings;
-use crate::{
-    ToastPosition, css_radius_rules, css_surface_rules, css_tokens, css_window_rules, widget_id,
+use crate::settings::{DEFAULT_MARGIN, DEFAULT_PANEL_WIDTH, DEFAULT_TOAST_WIDTH};
+use crate::stylesheet::{
+    BASE_CSS, TOAST_SURFACE_CSS, css_radius_rules, css_surface_rules, css_tokens, css_window_rules,
 };
+use crate::{SurfaceLayer, ToastPosition, widget_id};
 
-pub const PANEL_WIDTH: i32 = 404;
-pub const TOAST_WIDTH: i32 = 404;
 /// How many toasts the corner shows when a settings file does not say.
 pub const TOAST_LIMIT: usize = 5;
-const SURFACE_MARGIN: i32 = 8;
 const TOAST_TICK: Duration = Duration::from_millis(100);
 const TIME_REFRESH: Duration = Duration::from_secs(30);
 
@@ -353,11 +353,6 @@ impl ToastQueue {
     }
 }
 
-/// The toast stack starts below a top bar and otherwise uses the screen margin.
-pub fn toast_top_margin(style: &Style) -> i32 {
-    style.top_margin + SURFACE_MARGIN
-}
-
 /// The shell's notification centre and toast stack.
 #[derive(Clone)]
 pub struct NotificationCenter {
@@ -397,6 +392,13 @@ struct State {
     events: Option<NotificationEventSubscription>,
     updating_dnd: bool,
     position: ToastPosition,
+    /// The widths and the screen margin the settings asked for: layout, not
+    /// palette, so they are the centre's own state rather than the style's.
+    toast_width: i32,
+    panel_width: i32,
+    margin: i32,
+    layer: SurfaceLayer,
+    output: Option<String>,
     /// Whether the windows have become layer surfaces yet: until they have,
     /// anchoring and margins would only produce warnings.
     layered: bool,
@@ -465,7 +467,7 @@ impl NotificationCenter {
         let empty_holder = gtk::CenterBox::new();
 
         panel.add_css_class("gna-panel");
-        panel.set_size_request(PANEL_WIDTH, -1);
+        panel.set_size_request(DEFAULT_PANEL_WIDTH, -1);
         header.add_css_class("gna-panel-header");
         title.add_css_class("gna-panel-title");
         title.set_xalign(0.0);
@@ -538,7 +540,7 @@ impl NotificationCenter {
         let toast_stack = gtk::Box::new(gtk::Orientation::Vertical, 8);
 
         toast_stack.add_css_class("gna-toast-stack");
-        toast_stack.set_size_request(TOAST_WIDTH, -1);
+        toast_stack.set_size_request(DEFAULT_TOAST_WIDTH, -1);
         toast_window.set_child(Some(&toast_stack));
 
         let inner = Rc::new(RefCell::new(State {
@@ -569,6 +571,11 @@ impl NotificationCenter {
             events: None,
             updating_dnd: false,
             position: ToastPosition::default(),
+            toast_width: DEFAULT_TOAST_WIDTH,
+            panel_width: DEFAULT_PANEL_WIDTH,
+            margin: DEFAULT_MARGIN,
+            layer: SurfaceLayer::default(),
+            output: None,
             layered: false,
         }));
         let center = Self { inner };
@@ -713,6 +720,11 @@ impl NotificationCenter {
             let mut state = self.inner.borrow_mut();
 
             state.position = settings.position;
+            state.toast_width = settings.toast_width;
+            state.panel_width = settings.panel_width;
+            state.margin = settings.margin;
+            state.layer = settings.layer;
+            state.output = settings.output.clone();
 
             state.toasts.set_limit(settings.max_toasts)
         };
@@ -738,7 +750,17 @@ impl NotificationCenter {
             service.close_many(&transients);
         }
 
-        self.apply_toast_placement(&settings.style);
+        // Sizes are layout too, and a reload changes them in place.
+        {
+            let state = self.inner.borrow();
+
+            state
+                .panel_window
+                .set_size_request(settings.panel_width, -1);
+            state.toast_stack.set_size_request(settings.toast_width, -1);
+        }
+
+        self.apply_surfaces(&settings.style);
         self.rebuild_toasts();
 
         let state = self.inner.borrow();
@@ -748,37 +770,74 @@ impl NotificationCenter {
         state.toast_window.queue_draw();
     }
 
-    /// Anchor the toast stack where the settings say it goes.  A top stack
-    /// starts below a top bar, which is what `#:top-margin` is; a bottom one
-    /// only needs the screen margin.  Before the surface is a layer surface
-    /// there is nothing to anchor, so this is a no-op until then.
-    fn apply_toast_placement(&self, style: &Style) {
-        let (layered, position, toast) = {
+    /// Put both windows where the settings say: the layer they ask for, the
+    /// monitor they name, the edges they anchor and the margins they keep.
+    ///
+    /// Called at startup, once the layer surfaces exist, and again on every
+    /// settings reload: a save changes where the stack sits without a restart.
+    /// A build without layer shell, or a session without the protocol, has
+    /// nothing to anchor, so this is a no-op until `layered` is true.
+    fn apply_surfaces(&self, style: &Style) {
+        let (layered, panel, toast, position, margin, layer, output) = {
             let state = self.inner.borrow();
 
-            (state.layered, state.position, state.toast_window.clone())
+            (
+                state.layered,
+                state.panel_window.clone(),
+                state.toast_window.clone(),
+                state.position,
+                state.margin,
+                state.layer,
+                state.output.clone(),
+            )
         };
 
         if !layered {
             return;
         }
 
-        let top = position.is_top();
-        let right = position.is_right();
-        let bar_margin = if top {
-            toast_top_margin(style)
-        } else {
-            SURFACE_MARGIN
-        };
+        #[cfg(feature = "layer-shell")]
+        {
+            let wanted = layer_of(layer);
 
-        toast.set_anchor(Edge::Top, top);
-        toast.set_anchor(Edge::Bottom, !top);
-        toast.set_anchor(Edge::Left, !right);
-        toast.set_anchor(Edge::Right, right);
-        toast.set_margin(Edge::Top, if top { bar_margin } else { SURFACE_MARGIN });
-        toast.set_margin(Edge::Bottom, if top { SURFACE_MARGIN } else { bar_margin });
-        toast.set_margin(Edge::Left, SURFACE_MARGIN);
-        toast.set_margin(Edge::Right, SURFACE_MARGIN);
+            panel.set_layer(wanted);
+            toast.set_layer(wanted);
+
+            // No monitor named means the compositor decides which output the
+            // surface belongs on, which is the behaviour every other setting
+            // had before there was an `#:output`.
+            let monitor = monitor_for(output.as_deref());
+
+            panel.set_monitor(monitor.as_ref());
+            toast.set_monitor(monitor.as_ref());
+
+            // The centre is a side panel: it keeps the side the corner is on,
+            // so a session whose notices live on the left gets a left panel.
+            let right = !position.is_left();
+
+            panel.set_anchor(Edge::Left, !right);
+            panel.set_anchor(Edge::Right, right);
+            panel.set_anchor(Edge::Top, true);
+            panel.set_anchor(Edge::Bottom, true);
+            panel.set_margin(Edge::Top, margin);
+            panel.set_margin(Edge::Bottom, margin);
+            panel.set_margin(Edge::Left, margin);
+            panel.set_margin(Edge::Right, margin);
+
+            place_toast(&toast, position, margin, style.top_margin);
+
+            let height = monitor_height(output.as_deref(), 800);
+
+            panel.set_default_size(
+                self.inner.borrow().panel_width,
+                (height - 2 * margin).max(240),
+            );
+        }
+
+        #[cfg(not(feature = "layer-shell"))]
+        {
+            let _ = (style, panel, toast, position, margin, layer, output);
+        }
     }
 
     fn configure_surfaces(&self, style: &Style) {
@@ -793,50 +852,38 @@ impl NotificationCenter {
         toast.set_resizable(true);
 
         if layered {
-            panel.init_layer_shell();
-            panel.set_namespace(Some("gna-notifications"));
-            panel.set_layer(Layer::Overlay);
-            panel.set_anchor(Edge::Top, true);
-            panel.set_anchor(Edge::Bottom, true);
-            panel.set_anchor(Edge::Right, true);
-            panel.set_margin(Edge::Top, SURFACE_MARGIN);
-            panel.set_margin(Edge::Right, SURFACE_MARGIN);
-            panel.set_margin(Edge::Bottom, SURFACE_MARGIN);
-            panel.set_margin(Edge::Left, SURFACE_MARGIN);
-            panel.set_exclusive_zone(0);
-            // The centre has a search field and a keyboard shortcut, so it asks
-            // for the keyboard when it has focus; the toast stack never does.
-            panel.set_keyboard_mode(KeyboardMode::OnDemand);
+            #[cfg(feature = "layer-shell")]
+            {
+                panel.init_layer_shell();
+                panel.set_namespace(Some("gna-notifications"));
+                panel.set_exclusive_zone(0);
+                // The centre has a search field and a keyboard shortcut, so it
+                // asks for the keyboard when it has focus; the toast stack never
+                // does.
+                panel.set_keyboard_mode(KeyboardMode::OnDemand);
 
-            toast.init_layer_shell();
-            toast.set_namespace(Some("gna-toasts"));
-            toast.set_layer(Layer::Overlay);
-            toast.set_exclusive_zone(0);
-            toast.set_keyboard_mode(KeyboardMode::None);
+                toast.init_layer_shell();
+                toast.set_namespace(Some("gna-toasts"));
+                toast.set_exclusive_zone(0);
+                toast.set_keyboard_mode(KeyboardMode::None);
+            }
         } else {
-            let height = monitor_height(800);
+            let output = self.inner.borrow().output.clone();
+            let width = self.inner.borrow().panel_width;
+            let toast_width = self.inner.borrow().toast_width;
+            let height = monitor_height(output.as_deref(), 800);
 
             // A normal window has to stop somewhere; leave room for whatever
             // panel or dock the session has, and let the scroller do the rest.
-            panel.set_default_size(PANEL_WIDTH, (height - 80).clamp(420, 840));
+            panel.set_default_size(width, (height - 80).clamp(420, 840));
             // The stack is as tall as its cards; a fixed height would clip the
             // third toast on an X11 session with no layer shell.
-            toast.set_default_size(TOAST_WIDTH, -1);
+            toast.set_default_size(toast_width, -1);
         }
 
         // From here on the toast window may be anchored and margined.
         self.inner.borrow_mut().layered = layered;
-        self.apply_toast_placement(style);
-
-        if layered {
-            let height = monitor_height(800);
-
-            // The surface is exactly the panel, and the toast surface is
-            // exactly its stack: a compositor blurs a layer surface's whole
-            // geometry, so an inset inside it would be blurred desktop showing
-            // as a band around the card.
-            panel.set_default_size(PANEL_WIDTH, (height - 2 * SURFACE_MARGIN).max(240));
-        }
+        self.apply_surfaces(style);
 
         panel.present();
         panel.set_visible(false);
@@ -1470,7 +1517,17 @@ impl NotificationCenter {
         // A client that sends the `value` hint is telling the user how far a
         // job has got; the countdown bar, when there is one, stays below it.
         if let Some(value) = notification.progress {
-            card.append(&progress_meter(value, toast));
+            let inner_width = {
+                let state = self.inner.borrow();
+
+                if toast {
+                    state.toast_width
+                } else {
+                    state.panel_width
+                }
+            } - if toast { 2 * 14 + 2 } else { 2 * 13 + 2 };
+
+            card.append(&progress_meter(value, inner_width));
         }
 
         if let Some(progress) = progress {
@@ -1601,7 +1658,7 @@ impl NotificationCenter {
     }
 
     fn rebuild_toasts(&self) {
-        let (queue, stack, window, position, timers, drawn) = {
+        let (queue, stack, window, position, timers, drawn, width) = {
             let mut state = self.inner.borrow_mut();
             let drawn = std::mem::take(&mut state.drawn);
 
@@ -1616,6 +1673,7 @@ impl NotificationCenter {
                     .map(|(id, timer)| (*id, timer.fraction()))
                     .collect::<HashMap<u32, f64>>(),
                 drawn,
+                state.toast_width,
             )
         };
         let snapshot = self.inner.borrow().service.snapshot();
@@ -1653,7 +1711,9 @@ impl NotificationCenter {
             else {
                 continue;
             };
-            let bar = timers.get(id).map(|fraction| lifetime_bar(*fraction));
+            let bar = timers
+                .get(id)
+                .map(|fraction| lifetime_bar(*fraction, width - 2 * 14 - 2));
 
             if let Some(bar) = &bar {
                 self.inner.borrow_mut().progress.insert(*id, bar.clone());
@@ -1904,11 +1964,73 @@ impl Drop for State {
     }
 }
 
-fn monitor_height(fallback: i32) -> i32 {
-    gdk::Display::default()
-        .and_then(|display| display.monitors().item(0).and_downcast::<gdk::Monitor>())
+/// The monitor a settings file named, by connector (`eDP-1`, `HDMI-A-1`).
+/// Nothing is answered for a name that is not there: a connector that vanished
+/// with a dock is not a reason to draw nowhere, and no monitor at all is the
+/// compositor's choice, which is what an unset `#:output` means.
+fn monitor_for(output: Option<&str>) -> Option<gdk::Monitor> {
+    let name = output?;
+    let display = gdk::Display::default()?;
+    let monitors = display.monitors();
+
+    for index in 0..monitors.n_items() {
+        let Some(monitor) = monitors.item(index).and_downcast::<gdk::Monitor>() else {
+            continue;
+        };
+
+        if monitor.connector().as_deref() == Some(name) {
+            return Some(monitor);
+        }
+    }
+
+    None
+}
+
+fn default_monitor() -> Option<gdk::Monitor> {
+    gdk::Display::default()?
+        .monitors()
+        .item(0)
+        .and_downcast::<gdk::Monitor>()
+}
+
+fn monitor_height(output: Option<&str>, fallback: i32) -> i32 {
+    monitor_for(output)
+        .or_else(default_monitor)
         .map(|monitor| monitor.geometry().height())
         .unwrap_or(fallback)
+}
+
+/// The edge anchors and margins that put the stack where `position` says.  A
+/// centred position anchors one horizontal edge and no other, which is how a
+/// layer surface asks the compositor to centre it.
+#[cfg(feature = "layer-shell")]
+fn place_toast(
+    toast: &gtk::ApplicationWindow,
+    position: ToastPosition,
+    margin: i32,
+    top_margin: i32,
+) {
+    let top = position.is_top();
+    let bar = if top { margin + top_margin } else { margin };
+
+    toast.set_anchor(Edge::Top, top);
+    toast.set_anchor(Edge::Bottom, !top);
+    toast.set_anchor(Edge::Left, position.is_left());
+    toast.set_anchor(Edge::Right, position.is_right());
+    toast.set_margin(Edge::Top, if top { bar } else { margin });
+    toast.set_margin(Edge::Bottom, if top { margin } else { bar });
+    toast.set_margin(Edge::Left, margin);
+    toast.set_margin(Edge::Right, margin);
+}
+
+#[cfg(feature = "layer-shell")]
+fn layer_of(layer: SurfaceLayer) -> Layer {
+    match layer {
+        SurfaceLayer::Background => Layer::Background,
+        SurfaceLayer::Bottom => Layer::Bottom,
+        SurfaceLayer::Top => Layer::Top,
+        SurfaceLayer::Overlay => Layer::Overlay,
+    }
 }
 
 fn surface_window(
@@ -2047,15 +2169,18 @@ fn monogram(application: &str, tile: i32) -> gtk::Label {
 struct LifetimeBar {
     track: gtk::Box,
     fill: gtk::Box,
+    /// What the fill is sized against before the track has been allocated.
+    fallback: i32,
 }
 
 impl LifetimeBar {
     fn set_fraction(&self, fraction: f64) {
         let fraction = fraction.clamp(0.0, 1.0);
         // Before the first allocation the track has no width yet, so use the
-        // toast's known content width; ticks refine it once it is on screen.
+        // toast's configured content width; ticks refine it once it is on
+        // screen.
         let width = match self.track.width() {
-            0 => TOAST_WIDTH - 2 * 14 - 2,
+            0 => self.fallback,
             width => width,
         } as f64;
 
@@ -2064,7 +2189,7 @@ impl LifetimeBar {
     }
 }
 
-fn lifetime_bar(fraction: f64) -> LifetimeBar {
+fn lifetime_bar(fraction: f64, fallback: i32) -> LifetimeBar {
     let track = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     let fill = gtk::Box::new(gtk::Orientation::Horizontal, 0);
 
@@ -2075,7 +2200,11 @@ fn lifetime_bar(fraction: f64) -> LifetimeBar {
     fill.set_valign(gtk::Align::Fill);
     track.append(&fill);
 
-    let bar = LifetimeBar { track, fill };
+    let bar = LifetimeBar {
+        track,
+        fill,
+        fallback,
+    };
 
     bar.set_fraction(fraction);
     bar
@@ -2085,13 +2214,8 @@ fn lifetime_bar(fraction: f64) -> LifetimeBar {
 /// as wide as the fraction asked for.  The card's real width is only known once
 /// it is on screen, so the first frame uses the surface's width and the `map`
 /// signal replaces it with the one the card was given.
-fn progress_meter(value: u8, toast: bool) -> gtk::Box {
+fn progress_meter(value: u8, fallback: i32) -> gtk::Box {
     let fraction = f64::from(value.min(100)) / 100.0;
-    let fallback = if toast {
-        TOAST_WIDTH - 2 * 14 - 2
-    } else {
-        PANEL_WIDTH - 2 * 13 - 2
-    };
     let track = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     let fill = gtk::Box::new(gtk::Orientation::Horizontal, 0);
 
@@ -2162,364 +2286,6 @@ fn empty_state(all_clear: bool) -> gtk::Box {
 
     empty
 }
-
-/// The toast surface is transparent: the cards are the surfaces, so the stack
-/// itself must not paint a second panel behind them.  It is the outer edge of
-/// the layer surface, and a fill here would be a rectangle around every card's
-/// rounded corners.
-const TOAST_SURFACE_CSS: &str = "
-    window#gna-toasts .gna-toast-stack {
-        background-color: transparent;
-        background-image: none;
-        border: none;
-        box-shadow: none;
-        outline: none;
-    }
-";
-
-const BASE_CSS: &str = "
-    /* The window is a frame, not a surface: every visible edge belongs to a
-       rounded card inside it.  A window that painted a fill of its own would
-       show as a hard rectangle behind the corners, and the theme's window
-       shadow would show as a band around them. */
-    window.gna-surface {
-        background-color: transparent;
-        background-image: none;
-        border: none;
-        box-shadow: none;
-        outline: none;
-    }
-    .gna-panel {
-        padding: 0;
-    }
-    .gna-panel-header {
-        padding: 18px 18px 12px;
-        border-bottom: 1px solid alpha(@gna_fg, 0.07);
-    }
-    .gna-panel-title {
-        font-weight: 800;
-        font-size: 1.3em;
-        letter-spacing: 0.2px;
-    }
-    .gna-panel-subtitle {
-        opacity: 0.58;
-        font-size: 0.82em;
-    }
-    .gna-panel-button {
-        padding: 4px;
-        min-width: 26px;
-        min-height: 26px;
-        border: none;
-        color: alpha(@gna_fg, 0.7);
-        background: transparent;
-        box-shadow: none;
-        transition: background 150ms ease, color 150ms ease;
-    }
-    .gna-panel-button:hover {
-        color: @gna_fg;
-        background: alpha(@gna_fg, 0.10);
-    }
-    .gna-dnd:checked {
-        background: alpha(@gna_accent, 0.22);
-        color: @gna_accent;
-    }
-    .gna-search {
-        min-height: 36px;
-        padding: 0 11px;
-        border: 1px solid alpha(@gna_fg, 0.07);
-        outline: none;
-        box-shadow: none;
-        background: alpha(@gna_fg, 0.045);
-        transition: background 150ms ease, border-color 150ms ease;
-    }
-    .gna-search > text {
-        outline: none;
-        box-shadow: none;
-    }
-    .gna-search:focus-within {
-        outline: none;
-        box-shadow: none;
-        border-color: alpha(@gna_accent, 0.5);
-        background: alpha(@gna_fg, 0.07);
-    }
-    .gna-chips {
-        background: transparent;
-        border: none;
-    }
-    .gna-chips scrollbar {
-        opacity: 0;
-        min-width: 0;
-        min-height: 0;
-    }
-    .gna-chips-box {
-        padding: 1px;
-    }
-    .gna-chip {
-        padding: 3px 10px;
-        min-height: 24px;
-        border-radius: 999px;
-        border: 1px solid alpha(@gna_fg, 0.10);
-        color: @gna_fg;
-        background: alpha(@gna_fg, 0.045);
-        box-shadow: none;
-        transition: background 150ms ease, border-color 150ms ease, color 150ms ease;
-    }
-    .gna-chip:hover {
-        background: alpha(@gna_fg, 0.09);
-    }
-    .gna-chip.active {
-        background: alpha(@gna_accent, 0.18);
-        border-color: alpha(@gna_accent, 0.42);
-        color: @gna_accent;
-    }
-    .gna-chip-name {
-        font-size: 0.8em;
-        font-weight: 600;
-    }
-    .gna-chip-count {
-        font-size: 0.72em;
-        opacity: 0.55;
-    }
-    .gna-chip.active .gna-chip-count {
-        opacity: 0.9;
-    }
-    .gna-notification-groups {
-        padding: 14px 14px 18px;
-    }
-    .gna-group-header {
-        padding: 2px 4px;
-        border-radius: 10px;
-        transition: background 150ms ease;
-    }
-    .gna-group-header:hover {
-        background: alpha(@gna_fg, 0.035);
-    }
-    .gna-group-title {
-        font-weight: 700;
-        font-size: 0.8em;
-        letter-spacing: 0.55px;
-        opacity: 0.92;
-    }
-    .gna-group-count {
-        font-size: 0.72em;
-        min-width: 0;
-        padding: 1px 7px;
-        border-radius: 999px;
-        background: alpha(@gna_fg, 0.07);
-        opacity: 0.7;
-    }
-    .gna-group-count.unread {
-        color: @gna_accent;
-        background: alpha(@gna_accent, 0.16);
-        opacity: 1;
-    }
-    .gna-group-chevron {
-        opacity: 0.35;
-    }
-    .gna-group-clear {
-        opacity: 0.22;
-        min-width: 22px;
-        min-height: 22px;
-        padding: 2px;
-        color: alpha(@gna_fg, 0.8);
-        transition: opacity 150ms ease, background 150ms ease;
-    }
-    .gna-group:hover .gna-group-clear {
-        opacity: 0.7;
-    }
-    .gna-group-clear:hover {
-        opacity: 1;
-        background: alpha(@gna_fg, 0.10);
-    }
-    .gna-icon-tile {
-        background: alpha(@gna_fg, 0.065);
-        border: 1px solid alpha(@gna_fg, 0.05);
-    }
-    .gna-monogram {
-        color: @gna_accent;
-        font-weight: 800;
-    }
-    .gna-card {
-        padding: 11px 13px;
-        background: alpha(@gna_fg, 0.045);
-        border: 1px solid alpha(@gna_fg, 0.05);
-        transition: background 150ms ease, border-color 150ms ease;
-    }
-    /* Only the centre's cards light up when hovered: a toast is a surface of
-       its own, and repainting its fill would undo the settings' colour. */
-    .gna-notification-groups .gna-card:hover {
-        background: alpha(@gna_fg, 0.075);
-        border-color: alpha(@gna_fg, 0.10);
-    }
-    /* The unread and critical edges are inset shadows rather than a wider left
-       border: GTK draws a one-sided border straight through a rounded corner,
-       which is exactly the square patch this avoids. */
-    .gna-notification.unread {
-        box-shadow: inset 2px 0 0 alpha(@gna_accent, 0.65);
-    }
-    .gna-notification.critical {
-        box-shadow: inset 3px 0 0 #e5484d;
-    }
-    .gna-notification.critical .gna-icon-tile {
-        background: alpha(#e5484d, 0.16);
-        border-color: alpha(#e5484d, 0.28);
-    }
-    .gna-notification.low {
-        opacity: 0.88;
-    }
-    .gna-notification-summary {
-        font-weight: 650;
-        font-size: 0.96em;
-    }
-    .gna-notification-body {
-        opacity: 0.8;
-        font-size: 0.9em;
-    }
-    .gna-card-app {
-        font-size: 0.66em;
-        font-weight: 800;
-        letter-spacing: 0.9px;
-        opacity: 0.45;
-    }
-    .gna-notification-time {
-        opacity: 0.5;
-        font-size: 0.78em;
-    }
-    .gna-card-close {
-        min-width: 22px;
-        min-height: 22px;
-        padding: 2px;
-        border-radius: 7px;
-        color: alpha(@gna_fg, 0.55);
-        opacity: 1;
-    }
-    .gna-notification:hover .gna-card-close {
-        color: @gna_fg;
-    }
-    .gna-card-close:hover {
-        background: alpha(@gna_fg, 0.12);
-    }
-    .gna-unread-dot {
-        min-width: 7px;
-        min-height: 7px;
-        border-radius: 999px;
-        background: @gna_accent;
-    }
-    .gna-notification-action {
-        padding: 3px 10px;
-        min-height: 22px;
-        border-radius: 8px;
-        border: 1px solid alpha(@gna_fg, 0.10);
-        color: @gna_fg;
-        background: alpha(@gna_fg, 0.06);
-        box-shadow: none;
-        font-size: 0.82em;
-        transition: background 150ms ease, border-color 150ms ease;
-    }
-    .gna-notification-action:hover {
-        background: alpha(@gna_fg, 0.13);
-    }
-    .gna-notification-action.primary {
-        background: alpha(@gna_accent, 0.18);
-        border-color: alpha(@gna_accent, 0.35);
-        color: @gna_accent;
-    }
-    .gna-notification-action.primary:hover {
-        background: alpha(@gna_accent, 0.28);
-    }
-    .gna-panel-empty {
-        padding: 42px 18px;
-    }
-    .gna-empty-badge {
-        border-radius: 999px;
-        background: alpha(@gna_accent, 0.10);
-        border: 1px solid alpha(@gna_accent, 0.20);
-        box-shadow: 0 0 46px alpha(@gna_accent, 0.10);
-    }
-    .gna-panel-empty-icon {
-        opacity: 0.7;
-        color: @gna_accent;
-    }
-    .gna-panel-empty-title {
-        font-weight: 700;
-        font-size: 1.02em;
-    }
-    .gna-panel-empty-hint {
-        opacity: 0.45;
-        font-size: 0.85em;
-    }
-    .gna-toast-stack {
-        padding: 0;
-        border: none;
-    }
-    /* A toast is a surface in its own right: the generated rule paints its
-       fill, border and radius, and the stack around it stays transparent so
-       the layer surface is exactly the cards a compositor blurs. */
-    .gna-toast {
-        padding: 12px 14px;
-    }
-    /* Only a toast that has just arrived fades in; the class is added for one
-       rebuild and never again, so the ones already in the corner stay still. */
-    .gna-toast-new {
-        animation: gna-toast-in 220ms ease-out;
-    }
-    .gna-toast:hover {
-        border-color: alpha(@gna_fg, 0.18);
-        background-image: linear-gradient(155deg, alpha(@gna_fg, 0.05), alpha(@gna_fg, 0.0) 60%);
-    }
-    .gna-toast.unread {
-        box-shadow: inset 3px 0 0 @gna_accent;
-    }
-    .gna-toast.critical {
-        box-shadow: inset 3px 0 0 #e5484d;
-    }
-    .gna-toast .gna-card-close {
-        color: alpha(@gna_fg, 0.75);
-    }
-    .gna-toast .gna-card-close:hover {
-        color: @gna_fg;
-    }
-    .gna-toast-progress {
-        min-height: 3px;
-        padding: 0;
-        border: none;
-        border-radius: 999px;
-        background: alpha(@gna_accent, 0.14);
-    }
-    /* The client's own `value` hint: a progress bar the application drives,
-       with the countdown's thinner track below it when both are present. */
-    .gna-progress {
-        min-height: 4px;
-        border-radius: 999px;
-        background: alpha(@gna_fg, 0.10);
-    }
-    .gna-progress-fill {
-        min-height: 4px;
-        border-radius: 999px;
-        background: @gna_accent;
-    }
-    .gna-notification.critical .gna-progress-fill {
-        background: #e5484d;
-    }
-    .gna-toast-progress-fill {
-        min-height: 3px;
-        padding: 0;
-        border: none;
-        border-radius: 999px;
-        background: @gna_accent;
-    }
-    .gna-toast.critical .gna-toast-progress-fill {
-        background: #e5484d;
-    }
-    @keyframes gna-toast-in {
-        from {
-            opacity: 0;
-        }
-        to {
-            opacity: 1;
-        }
-    }
-";
 
 #[cfg(test)]
 mod tests {

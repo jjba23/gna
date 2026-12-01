@@ -105,6 +105,10 @@ install -d "$root/share/guile/site/3.0"
 cp -R "$source_root/scheme/gna" "$root/share/guile/site/3.0/gna"
 install -Dm644 "$source_root/README.org" "$root/share/doc/gna/README.org"
 install -Dm644 "$source_root/NEWS.org" "$root/share/doc/gna/NEWS.org"
+# The init examples travel as documents: a package that wrote a unit or a
+# service file would be deciding how the user's session is supervised.
+install -d "$root/share/doc/gna/contrib"
+cp -R "$source_root/contrib/." "$root/share/doc/gna/contrib/"
 install -Dm644 "$source_root/assets/gna.svg" "$root/share/doc/gna/assets/gna.svg"
 install -Dm644 "$source_root/LICENSE" "$root/share/licenses/gna/LICENSE"
 

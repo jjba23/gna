@@ -63,6 +63,8 @@ rustPlatform.buildRustPackage (finalAttrs: {
 
     install -Dm644 README.org $out/share/doc/gna/README.org
     install -Dm644 NEWS.org $out/share/doc/gna/NEWS.org
+    install -d $out/share/doc/gna/contrib
+    cp -R contrib/. $out/share/doc/gna/contrib/
     install -Dm644 assets/gna.svg $out/share/doc/gna/assets/gna.svg
     install -Dm644 LICENSE $out/share/licenses/gna/LICENSE
 

@@ -1,0 +1,31 @@
+#+title: Starting Gná without a service manager in the loop
+
+Gná is one process that asks the session for one D-Bus name.  It does not need
+systemd, elogind, a socket, a unit grammar or a service manager at all: the
+session starts it the way the session starts everything else, and it stays
+resident.  The files beside this one are the same three lines written for the
+supervisors people actually use, so nobody has to invent them.
+
+| Path | What it is | Installed? |
+|------+------------+------------|
+| =session/gna.sh= | A session-start script, with the compositor lines in a comment | No |
+| =systemd/gna.service= | An optional =systemd --user= unit | No |
+| =dinit/gna= | A dinit user service | No |
+| =runit/gna/run= | A runit service directory | No |
+| =s6/gna/run= | An s6 service directory | No |
+
+None of them is installed by the packages, and none is needed: a package that
+wrote a unit would be a package deciding how your session is supervised.  The
+examples travel as documentation (=/usr/share/doc/gna/contrib=) so a cache of
+them is not a surprise.
+
+The one requirement every path shares is a **session bus**.  Every compositor
+session has one, whatever starts it: =dbus-daemon=, =dbus-broker=, or the
+socket-activated one a distribution ships.  Gná talks to =DBUS_SESSION_BUS_ADDRESS=
+and to nothing else, which is why the Debian package recommends a bus
+implementation (=dbus-daemon | dbus-session-bus=) rather than =dbus-user-session=,
+the package that pulls systemd in on Debian.
+
+A session that is not a desktop session — a bare tty, a container, a build
+machine — has no bus and no compositor, and =gna --print-config= is the part of
+the program that is useful there.

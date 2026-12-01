@@ -11,7 +11,7 @@ in a corner you choose and opens a notification centre when you ask.  It reads
 its own Scheme configuration with libguile, so there is no settings file in
 someone else's format and no shell in the loop.
 
-[[./badges/license-mit.svg]] [[./badges/version-0.5.0.svg]] [[./badges/rust-1.92+.svg]] [[./badges/gtk-4.18.svg]] [[./badges/guile-3.0.svg]]
+[[./badges/license-mit.svg]] [[./badges/version-0.6.0.svg]] [[./badges/rust-1.92+.svg]] [[./badges/gtk-4.18.svg]] [[./badges/guile-3.0.svg]]
 [[./badges/platform-linux-wayland.svg]]
 
 Named for Gná, Frigg's messenger, who rides through air and water to carry word
@@ -202,9 +202,11 @@ that are deliberate marked as such.
 | Run a command per event         | no (control bus instead)               | =exec=, =on-notify=                     | =script=, =always_run_script=             |
 | Control interface               | =org.jointhefreeworld.gna.Control=     | =makoctl=                               | =dunstctl=                                |
 | Reload the settings             | watch + =--reload=                     | =makoctl reload=                        | =dunstctl reload=                         |
-| Anchor / corner                 | 4 corners                              | 9 anchors                               | =origin= + =offset=                       |
-| Layer, output, follow           | overlay, the compositor's choice       | configurable                            | configurable                              |
-| Width, padding, borders         | fixed 404, palette + CSS               | configurable, per criteria              | configurable, per urgency                 |
+| Anchor / corner                 | 6 positions (4 corners, 2 centred)      | 9 anchors                               | =origin= + =offset=                       |
+| Layer                           | =#:layer= (overlay/top/bottom/background) | configurable                         | configurable                              |
+| Output / monitor                | =#:output= by connector                 | =output=, =follow=                      | =monitor=, =follow=                       |
+| Width and edge margin           | =#:toast-width=, =#:panel-width=, =#:margin= | configurable, per criteria         | configurable, per urgency                 |
+| Padding and inner borders       | palette + CSS                          | configurable, per criteria              | configurable, per urgency                 |
 | Format strings (=%s=, =%a=)      | no: fixed layout, restyle with CSS     | yes                                     | yes                                       |
 | Font                            | =#:font=, =#:font-size=                | Pango description                       | =font=, =line_height=                     |
 | Icon path, size, position       | GTK icon theme, tile sizes             | configurable                            | configurable                              |
@@ -235,15 +237,18 @@ What Gná deliberately does differently:
 | Requirement            | Why                             | Notes                                   |
 |------------------------+---------------------------------+-----------------------------------------|
 | Linux                  | GTK 4, D-Bus and layer shell    | Wayland or X11; layer shell needs Wayland |
+| A D-Bus session bus    | The notification service        | Any implementation; no service manager, no systemd |
 | Rust 1.92 or newer     | The daemon is Rust (edition 2024) | =rustup= or your distribution's rustc  |
 | GTK 4.18 or newer      | Every surface Gná draws         | Development headers, found by pkg-config |
-| gtk4-layer-shell       | Anchored toasts and the centre  | =v0.8= or newer, with development headers |
-| GNU Guile 3.0          | The settings language           | Development headers (=guile-3.0.pc=)    |
+| gtk4-layer-shell       | Anchored toasts and the centre  | =v0.8= or newer; =--no-default-features --features guile= without it |
+| GNU Guile 3.0          | The settings language           | =guile-3.0.pc=; =--no-default-features --features layer-shell= without it |
 | pkg-config             | Finds GTK, layer shell and Guile | Build time only                        |
-| =wlr-layer-shell=      | Corner and overlay placement    | Without it Gná still runs in plain windows |
+| =wlr-layer-shell=      | Corner, layer and monitor       | Without it Gná still runs in plain windows |
 
-Package names differ by distribution; look for the development packages of
-=gtk4=, =gtk4-layer-shell= and =guile= (3.0).  For example:
+Nothing in that table is a service manager: no systemd, no elogind, no session
+manager, no shell.  Package names differ by distribution; look for the
+development packages of =gtk4=, =gtk4-layer-shell= and =guile= (3.0).  For
+example:
 
 #+begin_src sh
 # Arch
@@ -339,10 +344,10 @@ sudo apt install build-essential cargo rustc pkg-config libgtk-4-dev \
                  libgtk4-layer-shell-dev guile-3.0-dev libwayland-dev
 
 ln -s packaging/debian debian
-dpkg-buildpackage -b -uc -us       # -> ../gna_0.5.0-1_amd64.deb
+dpkg-buildpackage -b -uc -us       # -> ../gna_0.6.0-1_amd64.deb
 rm debian
 
-sudo apt install ../gna_0.5.0-1_amd64.deb
+sudo apt install ../gna_0.6.0-1_amd64.deb
 #+end_src
 
 The package recommends =dbus-user-session=, because a notification daemon
@@ -415,8 +420,8 @@ source directory:
 #+begin_src sh
 topdir=$(mktemp -d)
 mkdir -p "$topdir/SOURCES"
-git archive --format=tar.gz --prefix=gna-0.5.0/ \
-    -o "$topdir/SOURCES/gna-0.5.0.tar.gz" HEAD
+git archive --format=tar.gz --prefix=gna-0.6.0/ \
+    -o "$topdir/SOURCES/gna-0.6.0.tar.gz" HEAD
 rpmbuild -bb --define "_topdir $topdir" packaging/opensuse/gna.spec
 #+end_src
 
@@ -559,7 +564,7 @@ Control the daemon that is already running (no display, no second daemon):
 | =--list=         | Print the store as JSON                       | What =makoctl list -j= gives a script    |
 | =--reload=       | Re-read the settings file in the daemon       | The file watch does this on a save too   |
 | =-h=, =--help=   | The help text above                           |                                          |
-| =-V=, =--version= | =gna 0.5.0=                                  |                                          |
+| =-V=, =--version= | =gna 0.6.0=                                  |                                          |
 
 Exit codes: =0= on success; =1= when a control command could not reach the
 daemon (it is not running, or the session's daemon is another program); =2= on
@@ -628,6 +633,11 @@ The file imports the language and says what the daemon should look like:
  #:top-margin 26
  #:font "Iosevka"
  #:font-size "10pt"
+ #:toast-width 420
+ #:panel-width 460
+ #:margin 10
+ #:layer 'overlay
+ #:output "eDP-1"
  #:do-not-disturb? #f
  #:timeout 4000
  #:max-toasts 3
@@ -664,7 +674,12 @@ nothing (=;; nothing yet=) is exactly today's defaults.
 | =#:max-toasts=       | =5=          | Toasts shown at once, clamped to =1=–=64=                                    |
 | =#:max-history=      | =200=        | Notifications kept on disk, clamped to =1=–=1000=                            |
 | =#:ephemeral?=       | =#f=         | Keep history in memory only; =#t= also removes an existing history file       |
-| =#:position=         | ='top-right= | Corner of the toast stack with =wlr-layer-shell=: =top-right=, =top-left=, =bottom-right=, =bottom-left= |
+| =#:position=         | ='top-right= | Where the stack sits with =wlr-layer-shell=: =top-right=, =top-left=, =top-center=, =bottom-right=, =bottom-left=, =bottom-center= |
+| =#:toast-width=      | =404=        | Width of one toast in pixels, clamped to =200=–=1600=                         |
+| =#:panel-width=      | =404=        | Width of the centre in pixels, clamped to =240=–=1600=                        |
+| =#:margin=           | =8=          | Gap between a surface and the edge of the output, clamped to =0=–=64=        |
+| =#:layer=            | ='overlay=   | Layer-shell layer: ='overlay=, ='top=, ='bottom= or ='background=            |
+| =#:output=           | unset        | Connector name to draw on (="eDP-1"=); unset follows the compositor           |
 | =#:rules=            | ='()=        | A list of =(gna-rule …)= the daemon applies, in order, before storing        |
 
 The language is forgiving on purpose:
@@ -838,7 +853,7 @@ needs no display:
 
 #+begin_src sh
 $ gna --print-config --config ./settings.scm
-gna 0.5.0 settings
+gna 0.6.0 settings
 config: ./settings.scm
 style-css: ./style.css
 foreground: #ebdbb2
@@ -857,6 +872,11 @@ max-history: 100
 persist: true
 history-file: /home/you/.local/state/gna/history.ini
 position: bottom-left
+toast-width: 404
+panel-width: 404
+margin: 8
+layer: overlay
+output: -
 rules: 2
 rule 1: app-name="discord" summary="*typing*" => ignore
 rule 2: match-urgency=critical => sticky
@@ -871,17 +891,39 @@ using?" in a bug report.
 * Making it your daemon
 
 Start Gná where your session starts applications: in the compositor's config, in
-a session script, or from a user service.  It should be running before the first
-client sends a notification.
+a session script, or from a supervisor you already run.  It should be running
+before the first client sends a notification.  None of these is a dependency:
+the daemon is one process that asks the session for one D-Bus name.
 
 #+begin_src conf
 # Sway
 exec gna
 # Hyprland
 exec-once = gna
+# niri
+spawn-at-startup "gna"
 #+end_src
 
-A systemd user unit, if you prefer services:
+The =contrib/= directory carries the same start written for the supervisors
+people actually use — dinit, runit, s6 and a systemd user unit — and none of
+them is installed by a package:
+
+#+begin_src sh
+# dinit (a user instance)
+cp contrib/dinit/gna ~/.config/dinit.d/gna
+dinitctl enable gna
+
+# runit, in a supervision tree of your own
+cp -R contrib/runit/gna ~/service/gna
+runsvdir ~/service &
+
+# s6
+mkdir -p ~/.config/s6/gna
+cp contrib/s6/gna/run ~/.config/s6/gna/run
+s6-svscan ~/.config/s6 &
+#+end_src
+
+The systemd unit, for the people who run one anyway:
 
 #+begin_src ini
 # ~/.config/systemd/user/gna.service
@@ -907,6 +949,36 @@ systemctl --user enable --now gna.service
 Make sure nothing else claims =org.freedesktop.Notifications= first: Gná will
 report a conflict rather than fight for the name.
 
+* No systemd in the loop
+
+Gná does not link against systemd, does not talk to it, does not notify it of
+its state, and neither ships nor needs a unit, a socket, a D-Bus service file or
+a user instance.  What it needs from the session is one thing:
+
+- *a D-Bus session bus*.  Any implementation: =dbus-daemon=, =dbus-broker=, a
+  supervised one, a socket-activated one.  Gná reads =DBUS_SESSION_BUS_ADDRESS=,
+  asks for =org.freedesktop.Notifications=, and keeps its own history in
+  =$XDG_STATE_HOME=.
+
+That is why the distribution recipes depend on a bus, not on a service manager.
+The Debian package recommends =dbus-daemon | dbus-session-bus= and pointedly not
+=dbus-user-session=, which pulls systemd in on Debian; the RPM spec, the Arch
+PKGBUILD and the Void template install no units and declare no service-manager
+dependency at all.  On Void, where there is no systemd, Gná runs unchanged; on
+Guix and Nix, where the session bus is started by something else again, it runs
+unchanged too.
+
+Two smaller consequences worth knowing:
+
+- *The daemon does not die with a session manager.*  It is started by the
+  session and holds a =GApplication= hold, so it stays resident until it is
+  stopped; a supervisor that restarts it on failure (the =contrib= files do)
+  is a convenience, not a requirement.
+- *Nothing is activated on demand.*  Gná is not a D-Bus-activatable service: a
+  notification that arrives while no daemon is running is the session's problem
+  to notice, and a daemon started by activation would fight for the name.  The
+  packages install no =.service= file for exactly this reason.
+
 * Troubleshooting
 
 - *"org.freedesktop.Notifications is owned by another daemon: gna keeps its
@@ -924,10 +996,15 @@ report a conflict rather than fight for the name.
 - *An inline picture shows a letter.*  The client may not send =image-data=, or
   the image may exceed the 2048-pixel edge or 8 MiB budget.  Gná then falls back
   to =image-path= or the icon name, and finally to a monogram, by design.
-- *The windows are where I did not ask.*  Anchoring, corner placement and
-  margins need =wlr-layer-shell=.  On an X11 session, or a compositor without
-  it, Gná falls back to ordinary windows and the session's window manager
-  chooses their position, so =#:position= and =#:top-margin= cannot be promised.
+- *The windows are where I did not ask.*  Anchoring, corner placement, layer
+  and margins need =wlr-layer-shell=.  On an X11 session, or a compositor
+  without it, Gná falls back to ordinary windows and the session's window
+  manager chooses their position, so =#:position=, =#:layer=, =#:margin= and
+  =#:top-margin= cannot be promised.
+- *The toasts are on the wrong monitor.*  With layer shell, =#:output "eDP-1"=
+  names the connector; the names are what =wlr-randr= or your compositor prints.
+  A name that is gone (a dock was unplugged) falls back to the first monitor
+  rather than drawing nowhere.
 - *"could not start Guile: …"*  The build needs =guile-3.0.pc= at compile time;
   at run time Gná needs the language module.  Installed packages put it in
   =share/guile/site/3.0/gna=; a hand-built tree needs =GNA_SCHEME_DIR= (see
@@ -946,14 +1023,56 @@ A short tour, for the curious and for contributors:
 | File                                | Responsibility                                                        |
 |-------------------------------------+-----------------------------------------------------------------------|
 | =src/main.rs=                       | Command line, single instance, history load/save, the reload loop     |
-| =src/settings.rs=                   | Reading a settings file into =Settings=; paths and precedence         |
+| =src/scheme.rs=                     | The value tree a settings file is read into: a plain enum, no interpreter |
+| =src/settings.rs=                   | Reading that value tree into =Settings=; paths and precedence         |
 | =src/history.rs=                    | The on-disk format: escapes, atomic save, owner-only permissions      |
-| =src/guile.rs= (+ =guile/sys.rs=)   | The libguile boundary: one runtime, rooted values, exceptions caught before GTK |
+| =src/guile.rs= (+ =guile/sys.rs=)   | One producer of that tree: the libguile boundary, rooted values, exceptions before GTK |
 | =src/notifications.rs=              | D-Bus service, store, replacement, image hints and close reasons      |
 | =src/rules.rs=                      | The settings file's rules: globs, criteria, decisions, order          |
 | =src/control.rs=                    | The control interface: methods, their answers, the JSON a script reads |
-| =src/center.rs=                     | Grouping, search and filters, toast queue and timers, layer surfaces, CSS |
+| =src/stylesheet.rs=                 | Everything a surface is painted with: tokens, surfaces, radii, stock CSS |
+| =src/center.rs=                     | Grouping, search and filters, toast queue and timers, layer surfaces  |
 | =scheme/gna/config.scm=             | The settings language: =(gna!=), =(gna-rule)=, =(gna-settings)=       |
+
+** Modularity
+
+The pieces are separate on purpose, and the seams are where the system is:
+
+- *The service does not need the centre.*  =NotificationService= owns the D-Bus
+  name, the store, the rules and the history; =NotificationCenter= draws
+  surfaces.  A build or a shell can take the first without the second.
+- *The settings reader does not need Guile.*  =settings.rs= is a pure function
+  over =scheme.rs=; libguile is one producer of that tree.  The whole reader is
+  tested without starting an interpreter, and a build without Guile runs on the
+  built-in defaults (a file you named is reported as unread, not silently
+  dropped).
+- *The look does not need the renderer.*  =stylesheet.rs= is the only module
+  that writes CSS, and the CSS classes are documented, so a stylesheet can
+  change the look without touching either.
+- *The layers do not need layer shell.*  =center.rs= asks
+  =layer_shell_available()=; without the protocol, or without the crate, both
+  windows are ordinary windows and everything else works.
+
+=gná= is one crate with a library half and a binary half.  Two Cargo features
+decide which optional systems it is built against, and both are on by default:
+
+#+begin_src sh
+cargo build --release                                   # everything
+cargo build --release --no-default-features --features guile
+                                                        # no gtk4-layer-shell:
+                                                        # plain windows
+cargo build --release --no-default-features --features layer-shell
+                                                        # no libguile: the
+                                                        # built-in defaults
+cargo build --release --no-default-features             # neither: a service +
+                                                        # a window, no language
+                                                        # and no anchoring
+#+end_src
+
+A distribution that does not want libguile on a machine, or a compositor that
+does not speak =wlr-layer-shell=, no longer has to patch the tree: it turns a
+feature off.  The test suite runs in every one of those configurations, and the
+Scheme configuration test is the only one that requires the =guile= feature.
 
 Two boundaries keep this honest.  *Scheme → Rust:* a settings file may only
 produce the shapes in =SchemeValue= (booleans, numbers, text, symbols, lists,

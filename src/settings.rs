@@ -16,12 +16,15 @@
 //! build does not know is ignored, and `#f` means "unset", so a file that
 //! names one field leaves every other field at its default.
 
+#[cfg(feature = "guile")]
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
-use crate::guile::{self, Guile, SchemeValue};
+#[cfg(feature = "guile")]
+use crate::guile::Guile;
 use crate::rules::{Pattern, Rule, urgency, urgency_from_number};
-use crate::{Style, ToastPosition, VERSION};
+use crate::scheme::SchemeValue;
+use crate::{Style, SurfaceLayer, ToastPosition, VERSION};
 
 pub use crate::notifications::{DEFAULT_MAX_HISTORY, MAX_HISTORY_LIMIT};
 
@@ -32,6 +35,19 @@ pub const DEFAULT_TIMEOUT_MS: i64 = 10_000;
 
 /// How many transient notices the corner shows at once.
 pub const DEFAULT_MAX_TOASTS: usize = 5;
+
+/// How wide one toast is, and how wide the centre is, in pixels.  They are the
+/// same by default: a centre and a corner that line up read as one program.
+pub const DEFAULT_TOAST_WIDTH: i32 = 404;
+pub const DEFAULT_PANEL_WIDTH: i32 = 404;
+/// The gap between a surface and the edge of the output.
+pub const DEFAULT_MARGIN: i32 = 8;
+/// The narrowest and widest a settings file may ask for.  A toast narrower than
+/// its icon and a surface wider than most screens are not useful answers.
+const MIN_TOAST_WIDTH: i32 = 200;
+const MIN_PANEL_WIDTH: i32 = 240;
+const MAX_WIDTH: i32 = 1_600;
+const MAX_MARGIN: i32 = 64;
 
 /// The most notices a settings file may ask for.
 const MAX_TOAST_LIMIT: usize = 64;
@@ -58,6 +74,17 @@ pub struct Settings {
     pub persist: bool,
     /// Which corner the toast stack is anchored to.
     pub position: ToastPosition,
+    /// The width of one toast, in pixels.
+    pub toast_width: i32,
+    /// The width of the centre, in pixels.
+    pub panel_width: i32,
+    /// The gap between a surface and the edge of the output, in pixels.
+    pub margin: i32,
+    /// The layer-shell layer both surfaces ask for.
+    pub layer: SurfaceLayer,
+    /// The connector name of the monitor to draw on, when the settings name
+    /// one: `#f` leaves the choice to the compositor.
+    pub output: Option<String>,
     /// The rules a notification is measured against before it is stored, in
     /// the order the file wrote them.
     pub rules: Vec<Rule>,
@@ -76,6 +103,11 @@ impl Default for Settings {
             max_history: DEFAULT_MAX_HISTORY,
             persist: true,
             position: ToastPosition::default(),
+            toast_width: DEFAULT_TOAST_WIDTH,
+            panel_width: DEFAULT_PANEL_WIDTH,
+            margin: DEFAULT_MARGIN,
+            layer: SurfaceLayer::default(),
+            output: None,
             rules: Vec::new(),
             warnings: Vec::new(),
         }
@@ -172,9 +204,36 @@ impl Settings {
                     Some(position) => settings.position = position,
                     None => settings.warn(
                         key,
-                        "top-right, top-left, bottom-right or bottom-left",
+                        "top-right, top-left, top-center, bottom-right, bottom-left or bottom-center",
                         value,
                     ),
+                },
+                "toast-width" => match integer(value) {
+                    Some(width) => {
+                        settings.toast_width =
+                            width.clamp(i64::from(MIN_TOAST_WIDTH), i64::from(MAX_WIDTH)) as i32;
+                    }
+                    None => settings.warn(key, "pixels", value),
+                },
+                "panel-width" => match integer(value) {
+                    Some(width) => {
+                        settings.panel_width =
+                            width.clamp(i64::from(MIN_PANEL_WIDTH), i64::from(MAX_WIDTH)) as i32;
+                    }
+                    None => settings.warn(key, "pixels", value),
+                },
+                "margin" => match integer(value) {
+                    Some(margin) => settings.margin = margin.clamp(0, i64::from(MAX_MARGIN)) as i32,
+                    None => settings.warn(key, "pixels", value),
+                },
+                "layer" => match text(value).as_deref().and_then(SurfaceLayer::parse) {
+                    Some(layer) => settings.layer = layer,
+                    None => settings.warn(key, "overlay, top, bottom or background", value),
+                },
+                "output" => match text(value) {
+                    Some(name) if !name.is_empty() => settings.output = Some(name),
+                    Some(_) => settings.output = None,
+                    None => settings.warn(key, "a connector name", value),
                 },
                 // Rules are a list of `gna-rule` alists; an entry that is not
                 // one is named and skipped, so one bad rule costs one rule.
@@ -211,6 +270,7 @@ impl Settings {
     ///
     /// A relative path is relative to the settings file, not to the working
     /// directory: a configuration and its stylesheet travel together.
+    #[cfg(feature = "guile")]
     fn resolve_style_css(&mut self, config: &Path) {
         let Some(path) = self.style_css.clone() else {
             self.style.css = None;
@@ -274,6 +334,11 @@ impl Settings {
              persist: {}\n\
              history-file: {}\n\
              position: {}\n\
+             toast-width: {}\n\
+             panel-width: {}\n\
+             margin: {}\n\
+             layer: {}\n\
+             output: {}\n\
              rules: {}\n",
             config.display(),
             self.style_css
@@ -300,6 +365,11 @@ impl Settings {
                 "-".to_owned()
             },
             self.position.name(),
+            self.toast_width,
+            self.panel_width,
+            self.margin,
+            self.layer.name(),
+            self.output.as_deref().unwrap_or("-"),
             self.rules.len(),
         );
 
@@ -481,17 +551,49 @@ fn render_value(value: &SchemeValue) -> String {
 }
 
 // ---------------------------------------------------------------------------
+// A build without the settings language
+// ---------------------------------------------------------------------------
+
+/// A build without Guile has no settings file to read, and says so where the
+/// rest of the program is not looking: `install` succeeds, so a daemon started
+/// without the feature runs on the built-in defaults instead of refusing to
+/// start over a language it does not carry.
+#[cfg(not(feature = "guile"))]
+pub fn install() -> Result<(), String> {
+    Ok(())
+}
+
+/// The settings a build without Guile runs with: the defaults, plus one warning
+/// that a file the user asked for was not read.  A missing file is the
+/// defaults with nothing to say, exactly as with Guile.
+#[cfg(not(feature = "guile"))]
+pub fn load(config: &Path) -> Result<Settings, String> {
+    let mut settings = Settings::default();
+
+    if config.is_file() {
+        settings.warnings.push(format!(
+            "{} was not read: this build has no Guile, so the built-in defaults are in force",
+            config.display()
+        ));
+    }
+
+    Ok(settings)
+}
+
+// ---------------------------------------------------------------------------
 // The runtime
 // ---------------------------------------------------------------------------
 
 /// Guile is global and thread-affine, so the process keeps exactly one runtime
 /// and reuses it: every reload evaluates into the same interpreter.
+#[cfg(feature = "guile")]
 enum Slot {
     Unstarted,
     Ready(Guile),
     Failed(String),
 }
 
+#[cfg(feature = "guile")]
 thread_local! {
     static RUNTIME: RefCell<Slot> = const { RefCell::new(Slot::Unstarted) };
 }
@@ -499,6 +601,7 @@ thread_local! {
 /// Start Guile once, with `(gna config)` on its load path.  Later calls are
 /// no-ops, including the failed one: a runtime that did not start is not worth
 /// starting twice.
+#[cfg(feature = "guile")]
 pub fn install() -> Result<(), String> {
     RUNTIME.with(|slot| {
         let mut slot = slot.borrow_mut();
@@ -523,6 +626,7 @@ pub fn install() -> Result<(), String> {
 /// A file that does not exist is the defaults, not a failure.  A file that
 /// raises, or that answers something other than an alist, is a failure the
 /// caller reports while it keeps whatever it was using.
+#[cfg(feature = "guile")]
 pub fn load(config: &Path) -> Result<Settings, String> {
     if !config.is_file() {
         return Ok(Settings::default());
@@ -554,7 +658,7 @@ pub fn load(config: &Path) -> Result<Settings, String> {
             other => {
                 return Err(format!(
                     "(gna-settings) answered {} instead of an alist",
-                    guile::describe(&other)
+                    crate::scheme::describe(&other)
                 ));
             }
         };
@@ -605,6 +709,7 @@ pub fn history_path() -> PathBuf {
     state_directory().join("gna/history.ini")
 }
 
+#[cfg(feature = "guile")]
 /// The directories `(gna config)` may live in, most specific first.
 ///
 /// Only paths the user or the installer chose: a packaged daemon must not load
@@ -757,6 +862,27 @@ mod tests {
     }
 
     #[test]
+    fn print_config_writes_the_layout() {
+        let settings = Settings {
+            toast_width: 520,
+            panel_width: 300,
+            margin: 16,
+            layer: SurfaceLayer::Bottom,
+            output: Some("HDMI-A-1".to_owned()),
+            position: ToastPosition::TopCenter,
+            ..Settings::default()
+        };
+        let rendered = settings.render(Path::new("/tmp/settings.scm"));
+
+        assert!(rendered.contains("position: top-center\n"));
+        assert!(rendered.contains("toast-width: 520\n"));
+        assert!(rendered.contains("panel-width: 300\n"));
+        assert!(rendered.contains("margin: 16\n"));
+        assert!(rendered.contains("layer: bottom\n"));
+        assert!(rendered.contains("output: HDMI-A-1\n"));
+    }
+
+    #[test]
     fn print_config_lists_each_rule() {
         let settings = Settings {
             rules: vec![crate::rules::Rule {
@@ -775,6 +901,71 @@ mod tests {
     #[test]
     fn the_history_path_is_under_the_state_directory() {
         assert!(history_path().ends_with("gna/history.ini"));
+    }
+
+    #[test]
+    fn the_layout_defaults_are_todays_surfaces() {
+        let settings = Settings::default();
+
+        assert_eq!(settings.toast_width, DEFAULT_TOAST_WIDTH);
+        assert_eq!(settings.panel_width, DEFAULT_PANEL_WIDTH);
+        assert_eq!(settings.margin, DEFAULT_MARGIN);
+        assert_eq!(settings.layer, SurfaceLayer::Overlay);
+        assert_eq!(settings.output, None);
+    }
+
+    #[test]
+    fn the_layout_is_read_and_clamped() {
+        let entries = vec![
+            ("toast-width".to_owned(), SchemeValue::Integer(520)),
+            ("panel-width".to_owned(), SchemeValue::Integer(600)),
+            ("margin".to_owned(), SchemeValue::Integer(20)),
+            ("layer".to_owned(), SchemeValue::Symbol("top".to_owned())),
+            ("output".to_owned(), SchemeValue::Text("eDP-1".to_owned())),
+            (
+                "position".to_owned(),
+                SchemeValue::Symbol("bottom-center".to_owned()),
+            ),
+        ];
+        let settings = Settings::from_alist(&entries);
+
+        assert!(settings.warnings.is_empty(), "{:?}", settings.warnings);
+        assert_eq!(settings.toast_width, 520);
+        assert_eq!(settings.panel_width, 600);
+        assert_eq!(settings.margin, 20);
+        assert_eq!(settings.layer, SurfaceLayer::Top);
+        assert_eq!(settings.output.as_deref(), Some("eDP-1"));
+        assert_eq!(settings.position, ToastPosition::BottomCenter);
+
+        let clamped = Settings::from_alist(&[
+            ("toast-width".to_owned(), SchemeValue::Integer(1)),
+            ("panel-width".to_owned(), SchemeValue::Integer(99_999)),
+            ("margin".to_owned(), SchemeValue::Integer(-4)),
+        ]);
+
+        assert_eq!(clamped.toast_width, 200);
+        assert_eq!(clamped.panel_width, 1_600);
+        assert_eq!(clamped.margin, 0);
+
+        let unusable = Settings::from_alist(&[
+            ("layer".to_owned(), SchemeValue::Text("below".to_owned())),
+            ("output".to_owned(), SchemeValue::Integer(1)),
+            ("margin".to_owned(), SchemeValue::Text("wide".to_owned())),
+        ]);
+
+        assert_eq!(unusable.layer, SurfaceLayer::Overlay);
+        assert_eq!(unusable.output, None);
+        assert_eq!(unusable.margin, DEFAULT_MARGIN);
+        assert_eq!(unusable.warnings.len(), 3);
+    }
+
+    #[test]
+    fn an_empty_output_leaves_the_choice_to_the_compositor() {
+        let settings =
+            Settings::from_alist(&[("output".to_owned(), SchemeValue::Text(String::new()))]);
+
+        assert_eq!(settings.output, None);
+        assert!(settings.warnings.is_empty());
     }
 
     #[test]
@@ -799,6 +990,7 @@ mod tests {
         assert!(clamped.warnings[0].contains("'ephemeral?'"));
     }
 
+    #[cfg(feature = "guile")]
     #[test]
     fn the_scheme_paths_never_include_the_working_directory() {
         for path in scheme_paths() {

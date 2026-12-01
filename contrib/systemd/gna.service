@@ -1,0 +1,31 @@
+# gna -- a notification daemon for the desktop
+#
+# SPDX-License-Identifier: MIT
+# Copyright © Josep Bigorra <jjbigorra@gmail.com>
+#
+# An optional systemd user unit.  Gná does not need systemd, does not depend on
+# it, and is not started by it in any packaged installation: this file is here
+# for the people who run one anyway.  Everything it does, a session-start line
+# does too (see ../session/gna.sh), and that is the path the manual leads with.
+#
+#   mkdir -p ~/.config/systemd/user
+#   cp gna.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now gna.service
+
+[Unit]
+Description=Gná notification daemon
+Documentation=https://github.com/jjba23/gna
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/gna
+Restart=on-failure
+# A notification daemon must outlive the windows it reports on, and must not be
+# stopped by a session that briefly loses its bus.
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

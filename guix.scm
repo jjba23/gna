@@ -51,6 +51,9 @@
                              (string-append out "/share/doc/gna"))
                (install-file "NEWS.org"
                              (string-append out "/share/doc/gna"))
+               (copy-recursively "contrib"
+                                 (string-append out
+                                                "/share/doc/gna/contrib"))
                (install-file "assets/gna.svg"
                              (string-append out "/share/doc/gna/assets"))
                (install-file "LICENSE"

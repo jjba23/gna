@@ -1,23 +1,24 @@
 gna (0.5.0-1) unstable; urgency=medium
 
-  * Rules a settings file writes: criteria on application, desktop entry, summary,
-  body, category, urgency, transience and actionability, with shell-style globs,
-  deciding to ignore, re-time, stick, re-urge or make transient; a control
-  interface and CLI (--count, --list, --dnd, --dismiss, --close-all, --restore,
-  --reload) in the shape dunstctl and makoctl have; the resident, value and
-  x-dunst-stack-tag hints; and toast mouse buttons. The README now compares Gná
-  with mako and dunst honestly, including what they do that it does not.
+  * Rules a settings file writes: criteria on application, desktop entry,
+    summary, body, category, urgency, transience and actionability, with shell-
+    style globs, deciding to ignore, re-time, stick, re-urge or make transient;
+    a control interface and CLI (--count, --list, --dnd, --dismiss, --close-all,
+    --restore, --reload) in the shape dunstctl and makoctl have; the resident,
+    value and x-dunst-stack-tag hints; and toast mouse buttons. The README now
+    compares Gná with mako and dunst honestly, including what they do that it
+    does not.
 
  -- Josep Bigorra <jjbigorra@gmail.com>  Tue, 01 Dec 2026 10:35:34 +0100
 
 gna (0.4.1-1) unstable; urgency=medium
 
   * Paint each toast with the configured surface, so #:background, #:opacity,
-  #:border-color and #:radius reach the corner as well as the centre; round
-  cards, tiles and controls from #:radius; and remove the clipped drop shadow,
-  the theme's window fill and the one-sided borders that left hard rectangles
-  around the corners. Only the toast that arrives fades in, and a stylesheet of
-  your own now wins over the generated surfaces.
+    #:border-color and #:radius reach the corner as well as the centre; round
+    cards, tiles and controls from #:radius; and remove the clipped drop shadow,
+    the theme's window fill and the one-sided borders that left hard rectangles
+    around the corners. Only the toast that arrives fades in, and a stylesheet
+    of your own now wins over the generated surfaces.
 
  -- Josep Bigorra <jjbigorra@gmail.com>  Tue, 01 Dec 2026 10:15:15 +0100
 
@@ -32,55 +33,53 @@ gna (0.4.0-1) unstable; urgency=medium
 
 gna (0.3.4-1) unstable; urgency=medium
 
-  * New upstream release: the badges are the crystal-glass set of ggg 2.4.0.
-    No runtime code changed.
+  * New upstream release: the badges are the crystal-glass set of ggg 2.4.0. No
+    runtime code changed.
 
  -- Josep Bigorra <jjbigorra@gmail.com>  Mon, 30 Nov 2026 12:00:00 +0100
 
 gna (0.3.3-1) unstable; urgency=medium
 
   * New upstream release: the harness now builds and installs the package on
-    Void Linux with xbps-src, and checks the Debian package harder.
-  * Void: a void-packages checkout, the template in srcpkgs/, ./xbps-src pkg,
-    then xbps-install from hostdir/binpkgs -- the build a Void user gets.
-  * Debian: the .deb is installed with --no-install-recommends, its file list is
-    checked, and lintian --fail-on error has to pass.
+    Void Linux with xbps-src, and checks the Debian package harder. * Void: a
+    void-packages checkout, the template in srcpkgs/, ./xbps-src pkg, then xbps-
+    install from hostdir/binpkgs -- the build a Void user gets. * Debian: the
+    .deb is installed with --no-install-recommends, its file list is checked,
+    and lintian --fail-on error has to pass.
 
  -- Josep Bigorra <jjbigorra@gmail.com>  Sun, 29 Nov 2026 16:00:00 +0100
 
 gna (0.3.2-1) unstable; urgency=medium
 
-  * New upstream release: the packaging fixes the container runs turned up.
-  * The RPM recipes find their source directory on rpm 4.20 and later, name no
+  * New upstream release: the packaging fixes the container runs turned up. *
+    The RPM recipes find their source directory on rpm 4.20 and later, name no
     libraries themselves (rpm's ELF generator writes the soname requires), and
-    give the test phase the source tree's scheme/ directory.
-  * scripts/distro-build.sh passes --skipinteg to the Arch run once a release
-    has pinned a checksum, and keeps its cargo and rustup cache in the user
-    cache.
+    give the test phase the source tree's scheme/ directory. * scripts/distro-
+    build.sh passes --skipinteg to the Arch run once a release has pinned a
+    checksum, and keeps its cargo and rustup cache in the user cache.
 
  -- Josep Bigorra <jjbigorra@gmail.com>  Sun, 29 Nov 2026 15:00:00 +0100
 
 gna (0.3.1-1) unstable; urgency=medium
 
-  * New upstream release: packaging for six distributions.
-  * packaging/ carries a debhelper source package, an xbps-src template, a
-    PKGBUILD and an RPM spec, and all four stage the tree scripts/install.sh
-    produces, beside the Guix and Nix recipes that were already here.
-  * scripts/distro-build.sh builds each recipe in that distribution's
-    container and smoke-tests the installed binary.
+  * New upstream release: packaging for six distributions. * packaging/ carries
+    a debhelper source package, an xbps-src template, a PKGBUILD and an RPM
+    spec, and all four stage the tree scripts/install.sh produces, beside the
+    Guix and Nix recipes that were already here. * scripts/distro-build.sh
+    builds each recipe in that distribution's container and smoke-tests the
+    installed binary.
 
  -- Josep Bigorra <jjbigorra@gmail.com>  Sun, 29 Nov 2026 14:05:00 +0100
 
 gna (0.3.0-1) unstable; urgency=medium
 
   * Initial packaging.  The package installs the daemon, the (gna config)
-    settings language, the README, the NEWS, the logo and the licence.
-  * Gná claims org.freedesktop.Notifications but is not declared to conflict
-    with another notification daemon: which program owns that name is decided
-    by the session, and Gná reports the conflict instead of taking the name
-    from a daemon that already answered.
-  * The Debian recipe, the xbps-src template, guix.scm and default.nix stage
-    the same tree, so the settings language is found beside the binary in
-    every install.
+    settings language, the README, the NEWS, the logo and the licence. * Gná
+    claims org.freedesktop.Notifications but is not declared to conflict with
+    another notification daemon: which program owns that name is decided by the
+    session, and Gná reports the conflict instead of taking the name from a
+    daemon that already answered. * The Debian recipe, the xbps-src template,
+    guix.scm and default.nix stage the same tree, so the settings language is
+    found beside the binary in every install.
 
  -- Josep Bigorra <jjbigorra@gmail.com>  Sun, 29 Nov 2026 13:14:00 +0100

@@ -18,7 +18,11 @@ Rules-Requires-Root: no
 Package: gna
 Architecture: any
 Depends: ${shlibs:Depends}, ${misc:Depends}, guile-3.0
-Recommends: dbus-user-session
+# A session bus is the one thing gna needs from the session, and any
+# implementation of one will do.  It deliberately does not recommend
+# dbus-user-session: that package pulls systemd in on Debian, and gna needs no
+# service manager, no socket and no user instance to run.
+Recommends: dbus-daemon | dbus-session-bus
 Description: notification daemon and centre for GTK4 desktops
  Gná owns org.freedesktop.Notifications: it draws the transient toasts, stores
  the history, groups it by application and opens a notification centre, all on

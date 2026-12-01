@@ -1,0 +1,23 @@
+# gna -- a notification daemon for the desktop
+#
+# SPDX-License-Identifier: MIT
+# Copyright © Josep Bigorra <jjbigorra@gmail.com>
+#
+# A dinit user service.  dinit is a dependency-free supervisor with no systemd
+# in sight, which is exactly the environment Gná is written for.
+#
+#   mkdir -p ~/.config/dinit.d
+#   cp gna ~/.config/dinit.d/
+#   printf 'waits-for = dbus\n' >> ~/.config/dinit.d/boot   # if the user
+#                                                           # instance boots
+#                                                           # the bus
+#   dinitctl enable gna
+#
+# `dinitctl start gna`, `dinitctl stop gna`, `dinitctl status gna` then work
+# without a service manager, a socket, or a unit grammar beyond these lines.
+
+type = process
+command = /usr/bin/gna
+restart = true
+restart-delay = 2
+smooth-recovery = true

@@ -21,6 +21,8 @@
 
 mod sys;
 
+use crate::scheme::SchemeValue;
+
 use std::cell::Cell;
 use std::ffi::CString;
 use std::marker::PhantomData;
@@ -43,36 +45,6 @@ impl std::fmt::Display for GuileError {
 }
 
 impl std::error::Error for GuileError {}
-
-/// One Scheme value, as far as a settings file may need it.
-///
-/// The walk stops at these shapes on purpose: a settings file is user input,
-/// and a decoder that reads everything through this enum cannot reach a Guile
-/// object it does not understand.
-#[derive(Debug, Clone, PartialEq)]
-pub enum SchemeValue {
-    Bool(bool),
-    Integer(i64),
-    Number(f64),
-    Text(String),
-    Symbol(String),
-    List(Vec<SchemeValue>),
-    Alist(Vec<(String, SchemeValue)>),
-    Other,
-}
-
-/// A short description of a value for an error message.
-pub fn describe(value: &SchemeValue) -> &'static str {
-    match value {
-        SchemeValue::Bool(_) => "a boolean",
-        SchemeValue::Integer(_) | SchemeValue::Number(_) => "a number",
-        SchemeValue::Text(_) => "a string",
-        SchemeValue::Symbol(_) => "a symbol",
-        SchemeValue::List(_) => "a list",
-        SchemeValue::Alist(_) => "an alist",
-        SchemeValue::Other => "an unsupported value",
-    }
-}
 
 static INITIALIZED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 

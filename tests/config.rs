@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use gna::settings::{self, DEFAULT_MAX_HISTORY, DEFAULT_MAX_TOASTS, DEFAULT_TIMEOUT_MS, Settings};
-use gna::{Style, ToastPosition, VERSION};
+use gna::{Style, SurfaceLayer, ToastPosition, VERSION};
 
 fn write(directory: &Path, name: &str, body: &str) -> PathBuf {
     let path = directory.join(name);
@@ -58,7 +58,12 @@ fn main() {
  #:max-toasts 2
  #:max-history 42
  #:ephemeral? #t
- #:position 'bottom-left
+ #:position 'bottom-center
+ #:toast-width 520
+ #:panel-width 460
+ #:margin 16
+ #:layer 'top
+ #:output "eDP-1"
  #:rules (list (gna-rule #:app-name "notify-send"
                         #:summary "*build*"
                         #:ignore? #t)
@@ -88,7 +93,12 @@ fn main() {
     assert_eq!(full.max_toasts, 2);
     assert_eq!(full.max_history, 42);
     assert!(!full.persist);
-    assert_eq!(full.position, ToastPosition::BottomLeft);
+    assert_eq!(full.position, ToastPosition::BottomCenter);
+    assert_eq!(full.toast_width, 520);
+    assert_eq!(full.panel_width, 460);
+    assert_eq!(full.margin, 16);
+    assert_eq!(full.layer, SurfaceLayer::Top);
+    assert_eq!(full.output.as_deref(), Some("eDP-1"));
     assert!(full.warnings.is_empty(), "{:?}", full.warnings);
 
     // Rules arrive in the order the file wrote them, criteria and decisions
@@ -223,7 +233,12 @@ fn main() {
     assert!(printed.contains("max-history: 42\n"));
     assert!(printed.contains("persist: false\n"));
     assert!(printed.contains("history-file: -\n"));
-    assert!(printed.contains("position: bottom-left\n"));
+    assert!(printed.contains("position: bottom-center\n"));
+    assert!(printed.contains("toast-width: 520\n"));
+    assert!(printed.contains("panel-width: 460\n"));
+    assert!(printed.contains("margin: 16\n"));
+    assert!(printed.contains("layer: top\n"));
+    assert!(printed.contains("output: eDP-1\n"));
     assert!(printed.contains("rules: 3\n"));
     assert!(printed.contains("rule 1: app-name=\"notify-send\" summary=\"*build*\" => ignore\n"));
     assert!(printed.contains("rule 2: match-urgency=critical => sticky\n"));

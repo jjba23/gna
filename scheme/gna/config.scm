@@ -102,6 +102,14 @@
                (top-margin #f)
                (font #f)
                (font-size #f)
+               ;; The layout of the two surfaces: how wide they are, how far
+               ;; from the edge they sit, which layer they ask for, and which
+               ;; monitor they are drawn on (a connector name such as "eDP-1").
+               (toast-width #f)
+               (panel-width #f)
+               (margin #f)
+               (layer #f)
+               (output #f)
                ;; The centre's own behaviour.
                (do-not-disturb? #f)
                (timeout #f)
@@ -128,6 +136,11 @@
               (cons 'top-margin top-margin)
               (cons 'font font)
               (cons 'font-size font-size)
+              (cons 'toast-width toast-width)
+              (cons 'panel-width panel-width)
+              (cons 'margin margin)
+              (cons 'layer layer)
+              (cons 'output output)
               (cons 'do-not-disturb? do-not-disturb?)
               (cons 'timeout timeout)
               (cons 'max-toasts max-toasts)

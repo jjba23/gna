@@ -1,0 +1,20 @@
+#!/bin/execlineb -P
+# gna -- a notification daemon for the desktop
+#
+# SPDX-License-Identifier: MIT
+# Copyright © Josep Bigorra <jjbigorra@gmail.com>
+#
+# An s6 service.  s6 supervises a directory with a `run` script in it, exactly
+# like runit, and nothing about Gná needs more than that:
+#
+#   mkdir -p ~/.config/s6/gna
+#   cp run ~/.config/s6/gna/run
+#   s6-svscan ~/.config/s6 &    # or let your session start it
+#
+# `s6-svc -u ~/.config/s6/gna`, `s6-svc -d ...`, `s6-svstat ...` then work.
+#
+# The execline shebang is what an s6 tree normally uses; a `#!/bin/sh` script
+# ending in `exec gna` is the same service.
+
+export DBUS_SESSION_BUS_ADDRESS ${DBUS_SESSION_BUS_ADDRESS}
+exec gna

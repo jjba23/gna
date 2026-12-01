@@ -1,0 +1,32 @@
+#!/bin/sh
+# gna -- a notification daemon for the desktop
+#
+# SPDX-License-Identifier: MIT
+# Copyright © Josep Bigorra <jjbigorra@gmail.com>
+#
+# A runit service.  runit supervises a directory of tiny shell scripts, and a
+# notification daemon is one line of one:
+#
+#   # system-wide, with the daemon running as its own user
+#   cp -R gna /etc/sv/
+#   ln -s /etc/sv/gna /var/service/
+#
+#   # per user, with a supervision tree of your own
+#   mkdir -p ~/service
+#   cp -R gna ~/service/
+#   runsvdir ~/service &        # or let your session start it
+#
+# `sv up gna`, `sv down gna`, `sv status gna` then work as they do for any
+# other service.
+
+exec 2>&1
+
+# A user tree runs as the user already; a system tree needs the session bus of
+# the account whose notifications these are.  Point it at that account's bus
+# rather than inventing one:
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -n "${GNA_DBUS_ADDRESS:-}" ]; then
+	DBUS_SESSION_BUS_ADDRESS=$GNA_DBUS_ADDRESS
+	export DBUS_SESSION_BUS_ADDRESS
+fi
+
+exec gna
