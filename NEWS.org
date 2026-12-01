@@ -4,6 +4,16 @@
 All notable changes to Gná. Changes are listed per release, and within each
 release under what was added, changed or verified.
 
+** v0.7.1 (2026-12-01)
+
+*** Fixed
+
+- *`#:sound "~/coin.wav"` is a path, not a directory called `~`.*  A sound name
+  that starts with `~/` is now expanded to the home directory, which is what the
+  manual has shown since 0.7.0 and what a settings file means by it.  A `~`
+  anywhere else is still just a character in a file name, and the lookup is a
+  pure function with its own test, so this cannot regress quietly.
+
 ** v0.7.0 (2026-12-01)
 
 *** Added

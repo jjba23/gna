@@ -10,7 +10,7 @@ keeps a searchable history that survives restarts, groups it by application, and
 opens a notification centre when you ask — and it configures itself with GNU
 Guile Scheme, inside its own process.
 
-[[./badges/license-mit.svg]] [[./badges/version-0.7.0.svg]] [[./badges/rust-1.92+.svg]] [[./badges/gtk-4.18.svg]] [[./badges/guile-3.0.svg]]
+[[./badges/license-mit.svg]] [[./badges/version-0.7.1.svg]] [[./badges/rust-1.92+.svg]] [[./badges/gtk-4.18.svg]] [[./badges/guile-3.0.svg]]
 [[./badges/platform-linux-wayland.svg]]
 
 [[file:assets/gna-demo.gif]]
@@ -400,10 +400,10 @@ sudo apt install build-essential cargo rustc pkg-config libgtk-4-dev \
                  libgtk4-layer-shell-dev guile-3.0-dev libwayland-dev
 
 ln -s packaging/debian debian
-dpkg-buildpackage -b -uc -us       # -> ../gna_0.7.0-1_amd64.deb
+dpkg-buildpackage -b -uc -us       # -> ../gna_0.7.1-1_amd64.deb
 rm debian
 
-sudo apt install ../gna_0.7.0-1_amd64.deb
+sudo apt install ../gna_0.7.1-1_amd64.deb
 #+end_src
 
 The package recommends =dbus-user-session=, because a notification daemon
@@ -476,8 +476,8 @@ source directory:
 #+begin_src sh
 topdir=$(mktemp -d)
 mkdir -p "$topdir/SOURCES"
-git archive --format=tar.gz --prefix=gna-0.7.0/ \
-    -o "$topdir/SOURCES/gna-0.7.0.tar.gz" HEAD
+git archive --format=tar.gz --prefix=gna-0.7.1/ \
+    -o "$topdir/SOURCES/gna-0.7.1.tar.gz" HEAD
 rpmbuild -bb --define "_topdir $topdir" packaging/opensuse/gna.spec
 #+end_src
 
@@ -634,7 +634,7 @@ Control the daemon that is already running (no display, no second daemon):
 | =--list=         | Print the store as JSON                       | What =makoctl list -j= gives a script    |
 | =--reload=       | Re-read the settings file in the daemon       | The file watch does this on a save too   |
 | =-h=, =--help=   | The help text above                           |                                          |
-| =-V=, =--version= | =gna 0.7.0=                                  |                                          |
+| =-V=, =--version= | =gna 0.7.1=                                  |                                          |
 
 Exit codes: =0= on success; =1= when a control command could not reach the
 daemon (it is not running, or the session's daemon is another program); =2= on
@@ -1039,7 +1039,7 @@ needs no display:
 
 #+begin_src sh
 $ gna --print-config --config ./settings.scm
-gna 0.7.0 settings
+gna 0.7.1 settings
 config: ./settings.scm
 style-css: ./style.css
 foreground: #ebdbb2

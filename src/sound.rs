@@ -43,7 +43,14 @@ pub const PLAYERS: &[&str] = &[
 /// name is looked up in the sounds Gná ships and then in the directories a
 /// distribution would install them to.
 pub fn resolve(name: &str, config: Option<&Path>) -> Option<PathBuf> {
-    let candidate = Path::new(name);
+    // `~/x` is what a person writes in a settings file, and nothing expands it
+    // for us: the one shell-ism worth having, because the alternative is a
+    // warning about a file the user can see with their own eyes.
+    let home = std::env::var_os("HOME")
+        .filter(|home| !home.is_empty())
+        .map(PathBuf::from);
+    let expanded = expand(name, home.as_deref());
+    let candidate = expanded.as_deref().unwrap_or(Path::new(name));
 
     if candidate.is_absolute() {
         return candidate.is_file().then(|| candidate.to_owned());
@@ -66,6 +73,14 @@ pub fn resolve(name: &str, config: Option<&Path>) -> Option<PathBuf> {
         .into_iter()
         .map(|directory| directory.join(&file))
         .find(|path| path.is_file())
+}
+
+/// `~/rest` under `home`, when the name asks for it.  A `~` anywhere else is
+/// just a character in a file name.
+fn expand(name: &str, home: Option<&Path>) -> Option<PathBuf> {
+    let rest = name.strip_prefix("~/")?;
+
+    Some(home?.join(rest))
 }
 
 /// Where the shipped sounds live, most specific first.  The checkout comes last
@@ -275,6 +290,21 @@ mod tests {
     #[test]
     fn a_sound_that_is_not_there_is_not_a_sound() {
         assert_eq!(resolve("/nowhere/at/all.wav", None), None);
+    }
+
+    #[test]
+    fn a_home_relative_name_is_expanded() {
+        let home = Path::new("/home/someone");
+
+        assert_eq!(
+            super::expand("~/coin.wav", Some(home)),
+            Some(home.join("coin.wav"))
+        );
+        // A `~` that is nowhere near the start is just a character in a name,
+        // and a name with no `~` is not about the home directory at all.
+        assert_eq!(super::expand("sounds/~/coin.wav", Some(home)), None);
+        assert_eq!(super::expand("coin.wav", Some(home)), None);
+        assert_eq!(super::expand("~/coin.wav", None), None);
     }
 
     #[test]
