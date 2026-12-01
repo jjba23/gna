@@ -1,3 +1,14 @@
+gna (0.4.1-1) unstable; urgency=medium
+
+  * Paint each toast with the configured surface, so #:background, #:opacity,
+  #:border-color and #:radius reach the corner as well as the centre; round
+  cards, tiles and controls from #:radius; and remove the clipped drop shadow,
+  the theme's window fill and the one-sided borders that left hard rectangles
+  around the corners. Only the toast that arrives fades in, and a stylesheet of
+  your own now wins over the generated surfaces.
+
+ -- Josep Bigorra <jjbigorra@gmail.com>  Tue, 01 Dec 2026 10:15:15 +0100
+
 gna (0.4.0-1) unstable; urgency=medium
 
   * New upstream release: the notification centre keeps a private, restorable

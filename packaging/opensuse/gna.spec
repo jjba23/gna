@@ -16,7 +16,7 @@
 #
 
 Name:           gna
-Version:        0.4.0
+Version:        0.4.1
 Release:        0
 Summary:        Notification daemon and centre in Rust, GTK4 and GNU Guile Scheme
 License:        MIT
@@ -93,6 +93,13 @@ scripts/install.sh --prefix /usr --destdir %{buildroot} --no-build
 %{_datadir}/guile/site/3.0/gna
 
 %changelog
+* Tue Dec 01 2026 Josep Bigorra <jjbigorra@gmail.com> - 0.4.1
+- Paint each toast with the configured surface, so #:background, #:opacity,
+  #:border-color and #:radius reach the corner as well as the centre; round
+  cards, tiles and controls from #:radius; and remove the clipped drop shadow,
+  the theme's window fill and the one-sided borders that left hard rectangles
+  around the corners. Only the toast that arrives fades in, and a stylesheet of
+  your own now wins over the generated surfaces.
 * Mon Nov 30 2026 Josep Bigorra <jjbigorra@gmail.com> - 0.4.0
 - New upstream release: a notification centre with persistent, private history,
   search, application chips, folding groups, read state, inline images and a

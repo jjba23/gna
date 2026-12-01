@@ -15,7 +15,7 @@
 
 rustPlatform.buildRustPackage (finalAttrs: {
   pname = "gna";
-  version = "0.4.0";
+  version = "0.4.1";
 
   src = lib.cleanSourceWith {
     src = ./.;
