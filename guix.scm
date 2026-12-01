@@ -54,6 +54,8 @@
                (copy-recursively "contrib"
                                  (string-append out
                                                 "/share/doc/gna/contrib"))
+               (copy-recursively "assets/sounds"
+                                 (string-append out "/share/gna/sounds"))
                (install-file "assets/gna.svg"
                              (string-append out "/share/doc/gna/assets"))
                (install-file "LICENSE"

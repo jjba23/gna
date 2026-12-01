@@ -19,6 +19,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 
 use gtk::gio;
@@ -48,6 +49,11 @@ pub const DEFAULT_MAX_HISTORY: usize = 200;
 /// The largest history a settings file may ask for.  Keeping the ceiling here,
 /// beside the store, means a restored file and a live store agree on the bound.
 pub const MAX_HISTORY_LIMIT: usize = 1_000;
+
+/// How long two identical notifications are one, when a settings file does not
+/// say.  Long enough to catch a burst, short enough that a genuinely repeated
+/// message later is its own card.
+pub const DEFAULT_COALESCE_MS: u64 = 1_000;
 
 pub const CLOSED_EXPIRED: u32 = 1;
 pub const CLOSED_DISMISSED: u32 = 2;
@@ -222,6 +228,12 @@ pub struct Notification {
     /// spelling): a client that shows one notification at a time tags it, and a
     /// newer tagged notice replaces the older one rather than stacking on it.
     pub stack_tag: Option<String>,
+    /// The sound to play when this notification is posted, already resolved to
+    /// a file: the settings' own sound, or the one a rule chose, or nothing.
+    pub sound: Option<PathBuf>,
+    /// How many identical notifications this record stands for.  A burst of the
+    /// same text is one card with a count, not five cards.
+    pub repeats: u32,
     pub actions: Vec<Action>,
 }
 
@@ -286,6 +298,11 @@ pub struct NotificationRequest {
     pub expire_timeout: i32,
     pub progress: Option<u8>,
     pub stack_tag: Option<String>,
+    /// A sound a rule asked for, before the store resolves it against the
+    /// settings' own.
+    pub sound: Option<String>,
+    /// A rule that silences this notification, whatever the settings say.
+    pub mute: bool,
     pub actions: Vec<Action>,
 }
 
@@ -308,6 +325,8 @@ impl Default for NotificationRequest {
             expire_timeout: -1,
             progress: None,
             stack_tag: None,
+            sound: None,
+            mute: false,
             actions: Vec::new(),
         }
     }
@@ -331,6 +350,10 @@ impl Notification {
         Self {
             id: 0,
             app_name: request.app_name,
+            // The store decides whether this notification sounds; a request
+            // only carries what a rule asked for.
+            sound: None,
+            repeats: 1,
             app_icon: request.app_icon,
             summary: request.summary,
             body: request.body,
@@ -361,6 +384,11 @@ pub struct NotificationStore {
     max_history: usize,
     /// The settings file's rules, applied to every request before it is stored.
     rules: Vec<crate::rules::Rule>,
+    /// The sound every notification plays unless a rule says otherwise.
+    sound: Option<PathBuf>,
+    /// How long two identical notifications are one notification.  Zero turns
+    /// the coalescing off.
+    coalesce_ms: u64,
 }
 
 /// What `Notify` did.  A client is always answered with an id, even when a rule
@@ -381,6 +409,8 @@ impl Default for NotificationStore {
             default_timeout: DEFAULT_TIMEOUT_MS,
             max_history: DEFAULT_MAX_HISTORY,
             rules: Vec::new(),
+            sound: None,
+            coalesce_ms: DEFAULT_COALESCE_MS,
         }
     }
 }
@@ -407,6 +437,17 @@ impl NotificationStore {
 
     pub fn set_rules(&mut self, rules: Vec<crate::rules::Rule>) {
         self.rules = rules;
+    }
+
+    /// The sound a notification plays when no rule chose one.
+    pub fn set_sound(&mut self, sound: Option<PathBuf>) {
+        self.sound = sound;
+    }
+
+    /// How long a repeat of the same text folds into the notification already
+    /// there.  Zero is "never fold".
+    pub fn set_coalesce_window(&mut self, milliseconds: u64) {
+        self.coalesce_ms = milliseconds;
     }
 
     /// Bound the store and answer how many oldest notifications were dropped.
@@ -530,7 +571,24 @@ impl NotificationStore {
                 .unwrap_or(0)
         };
 
-        let incoming = Notification::from_request(request, self.default_timeout);
+        // What this notification sounds like is decided here and stored with
+        // it: a rule's sound wins, a rule's mute silences it, and otherwise the
+        // settings' own sound applies to everything but low urgency -- which is
+        // the urgency a client sends when it does not want to interrupt.
+        let sound = if request.mute {
+            None
+        } else if let Some(sound) = request.sound.as_deref() {
+            Some(PathBuf::from(sound))
+        } else if request.urgency > 0 {
+            self.sound.clone()
+        } else {
+            None
+        };
+
+        let incoming = Notification {
+            sound,
+            ..Notification::from_request(request, self.default_timeout)
+        };
 
         if replaces != 0
             && let Some(index) = self
@@ -541,6 +599,40 @@ impl NotificationStore {
             let id = self.notifications[index].id;
 
             self.notifications[index] = Notification { id, ..incoming };
+            self.trim();
+
+            return Posted {
+                id,
+                stored: true,
+                transient,
+            };
+        }
+
+        // A burst of the same words is one notification with a count: the same
+        // application, text and urgency, inside the coalescing window.  The
+        // record keeps its id, so the card and the toast are refreshed rather
+        // than multiplied.
+        if self.coalesce_ms > 0
+            && let Some(index) = self.notifications.iter().rposition(|notification| {
+                !notification.transient
+                    && notification.app_name == incoming.app_name
+                    && notification.summary == incoming.summary
+                    && notification.body == incoming.body
+                    && notification.urgency == incoming.urgency
+                    && incoming
+                        .timestamp_us
+                        .saturating_sub(notification.timestamp_us)
+                        <= (self.coalesce_ms as i64).saturating_mul(1_000)
+            })
+        {
+            let id = self.notifications[index].id;
+            let repeats = self.notifications[index].repeats.saturating_add(1);
+
+            self.notifications[index] = Notification {
+                id,
+                repeats,
+                ..incoming
+            };
             self.trim();
 
             return Posted {
@@ -890,6 +982,19 @@ impl NotificationService {
         if changed {
             self.changed();
         }
+    }
+
+    /// The sound a notification plays when no rule chose one, and the window
+    /// in which identical text coalesces.
+    pub fn set_sound(&self, sound: Option<PathBuf>) {
+        self.inner.borrow_mut().store.set_sound(sound);
+    }
+
+    pub fn set_coalesce_window(&self, milliseconds: u64) {
+        self.inner
+            .borrow_mut()
+            .store
+            .set_coalesce_window(milliseconds);
     }
 
     /// The connection the D-Bus name lives on, once it is ours.
@@ -1496,6 +1601,8 @@ mod tests {
             expire_timeout: -1,
             progress: None,
             stack_tag: None,
+            sound: None,
+            repeats: 1,
             actions: Vec::new(),
         }
     }
@@ -1859,6 +1966,144 @@ mod tests {
 
         assert!(service.invoke(id, Some("default")));
         assert!(service.notification(id).is_none());
+    }
+
+    #[test]
+    fn a_burst_of_the_same_text_is_one_notification_with_a_count() {
+        let mut store = NotificationStore::new();
+        let mut first = 0;
+
+        // Five identical notifications in one second: one record, five repeats,
+        // and the id the client got first is the id that stays.  Timestamps are
+        // microseconds, so 200 ms is 200_000.
+        for index in 0..5 {
+            let posted = store.notify(request(
+                "Chat",
+                "hello world",
+                1_000_000_000 + index * 200_000,
+            ));
+
+            if index == 0 {
+                first = posted.id;
+            }
+
+            assert_eq!(posted.id, first);
+        }
+
+        assert_eq!(store.len(), 1);
+
+        let notification = store.get(first).expect("one record");
+
+        assert_eq!(notification.repeats, 5);
+        assert_eq!(notification.timestamp_us, 1_000_800_000);
+    }
+
+    #[test]
+    fn different_text_or_a_later_hello_is_its_own_notification() {
+        let mut store = NotificationStore::new();
+
+        store.set_coalesce_window(1_000);
+        store.notify(request("Chat", "hello", 1_000_000_000));
+        store.notify(request("Chat", "hello", 1_000_500_000));
+        // Same words, different application.
+        store.notify(request("Mail", "hello", 1_000_600_000));
+        // Same words, five seconds after the last one: outside the window.
+        store.notify(request("Chat", "hello", 1_005_000_000));
+
+        assert_eq!(store.len(), 3);
+    }
+
+    #[test]
+    fn coalescing_can_be_turned_off() {
+        let mut store = NotificationStore::new();
+
+        store.set_coalesce_window(0);
+        store.notify(request("Chat", "hello", 1_000_000_000));
+        store.notify(request("Chat", "hello", 1_000_000_001));
+
+        assert_eq!(store.len(), 2);
+    }
+
+    #[test]
+    fn a_transient_burst_does_not_coalesce_into_a_card() {
+        let mut store = NotificationStore::new();
+        let transient = |timestamp| NotificationRequest {
+            transient: true,
+            ..request("Chat", "hello", timestamp)
+        };
+
+        store.notify(transient(1_000_000_000));
+        store.notify(transient(1_000_000_001));
+
+        assert_eq!(store.len(), 2);
+    }
+
+    #[test]
+    fn the_settings_sound_is_stored_with_the_notification() {
+        let mut store = NotificationStore::new();
+
+        store.set_sound(Some(std::path::PathBuf::from("/sounds/chime.wav")));
+
+        let posted = store.notify(request("Mail", "new message", 1));
+        let notification = store.get(posted.id).expect("stored");
+
+        assert_eq!(
+            notification.sound.as_deref(),
+            Some(std::path::Path::new("/sounds/chime.wav"))
+        );
+
+        // Low urgency is the one a client uses when it does not want to
+        // interrupt, so it does not sound.
+        let posted = store.notify(NotificationRequest {
+            urgency: 0,
+            ..request("Mail", "quietly", 2)
+        });
+
+        assert_eq!(store.get(posted.id).expect("stored").sound, None);
+    }
+
+    #[test]
+    fn a_rule_sound_wins_and_a_mute_silences() {
+        let mut store = NotificationStore::new();
+
+        store.set_sound(Some(std::path::PathBuf::from("/sounds/chime.wav")));
+        store.set_rules(vec![
+            crate::rules::Rule {
+                app_name: Some(crate::rules::Pattern::new("mail")),
+                sound: Some("/sounds/bell.wav".to_owned()),
+                ..crate::rules::Rule::default()
+            },
+            crate::rules::Rule {
+                app_name: Some(crate::rules::Pattern::new("chat")),
+                mute: true,
+                ..crate::rules::Rule::default()
+            },
+            crate::rules::Rule {
+                app_name: Some(crate::rules::Pattern::new("quiet")),
+                sound: Some("/sounds/pop.wav".to_owned()),
+                ..crate::rules::Rule::default()
+            },
+        ]);
+
+        let mail = store.notify(request("Mail", "hello", 1));
+        assert_eq!(
+            store.get(mail.id).expect("stored").sound.as_deref(),
+            Some(std::path::Path::new("/sounds/bell.wav"))
+        );
+
+        let chat = store.notify(request("Chat", "hello", 2));
+        assert_eq!(store.get(chat.id).expect("stored").sound, None);
+
+        // A rule's sound beats the low-urgency silence: the rule is the more
+        // specific decision.
+        let quiet = store.notify(NotificationRequest {
+            urgency: 0,
+            ..request("Quiet", "low, but with a sound", 3)
+        });
+        assert_eq!(
+            store.get(quiet.id).expect("stored").sound.as_deref(),
+            Some(std::path::Path::new("/sounds/pop.wav"))
+        );
     }
 
     #[test]

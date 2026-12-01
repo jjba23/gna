@@ -380,6 +380,15 @@ pub(crate) const BASE_CSS: &str = "
     .gna-card-close:hover {
         background: alpha(@gna_fg, 0.12);
     }
+    /* How many identical notifications one card stands for. */
+    .gna-repeat-count {
+        font-size: 0.74em;
+        font-weight: 700;
+        padding: 1px 7px;
+        border-radius: 999px;
+        background: alpha(@gna_accent, 0.18);
+        color: @gna_accent;
+    }
     .gna-unread-dot {
         min-width: 7px;
         min-height: 7px;

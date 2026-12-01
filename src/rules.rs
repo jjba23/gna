@@ -98,6 +98,11 @@ pub struct Rule {
     pub set_urgency: Option<u8>,
     pub set_transient: Option<bool>,
     pub sticky: bool,
+    /// A sound for the notifications this rule matches, as the file wrote it;
+    /// the settings reader resolves it to a path before the daemon uses it.
+    pub sound: Option<String>,
+    /// Silence this rule's notifications, whatever the settings' own sound is.
+    pub mute: bool,
 }
 
 impl Rule {
@@ -189,6 +194,14 @@ impl Rule {
             decisions.push(format!("transient {transient}"));
         }
 
+        if self.mute {
+            decisions.push("mute".to_owned());
+        }
+
+        if let Some(sound) = &self.sound {
+            decisions.push(format!("sound {sound}"));
+        }
+
         format!(
             "{} => {}",
             if criteria.is_empty() {
@@ -246,6 +259,13 @@ pub fn apply(rules: &[Rule], request: &mut NotificationRequest) -> bool {
 
         if let Some(transient) = rule.set_transient {
             request.transient = transient;
+        }
+
+        if rule.mute {
+            request.mute = true;
+            request.sound = None;
+        } else if let Some(sound) = &rule.sound {
+            request.sound = Some(sound.clone());
         }
 
         // Zero is Gná's "until it is dismissed", which is what a sticky rule
@@ -430,6 +450,39 @@ mod tests {
 
         assert!(apply(&rules, &mut spam));
         assert!(spam.transient);
+    }
+
+    #[test]
+    fn a_rule_can_choose_a_sound_or_silence_one() {
+        let mut notification = request("Mail", "new message");
+        let rules = vec![
+            Rule {
+                app_name: Some(Pattern::new("mail")),
+                sound: Some("/sounds/mail.wav".to_owned()),
+                ..Rule::default()
+            },
+            Rule {
+                app_name: Some(Pattern::new("chat*")),
+                mute: true,
+                ..Rule::default()
+            },
+        ];
+
+        assert!(!apply(&rules, &mut notification));
+        assert_eq!(notification.sound.as_deref(), Some("/sounds/mail.wav"));
+
+        let mut chat = request("Chatter", "hello");
+        // The mail rule does not match, the mute rule does.
+        assert!(!apply(&rules, &mut chat));
+        assert!(chat.mute);
+        assert!(chat.sound.is_none());
+
+        let described = Rule {
+            mute: true,
+            ..Rule::default()
+        };
+
+        assert_eq!(described.describe(), "any => mute");
     }
 
     #[test]

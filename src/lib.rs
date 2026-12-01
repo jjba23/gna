@@ -23,6 +23,7 @@ pub mod notifications;
 pub mod rules;
 pub mod scheme;
 pub mod settings;
+pub mod sound;
 pub mod stylesheet;
 
 pub use center::NotificationCenter;

@@ -109,10 +109,15 @@ install -Dm644 "$source_root/NEWS.org" "$root/share/doc/gna/NEWS.org"
 # service file would be deciding how the user's session is supervised.
 install -d "$root/share/doc/gna/contrib"
 cp -R "$source_root/contrib/." "$root/share/doc/gna/contrib/"
+# The two sounds Gná ships: `#:sound "chime"` is a name, and this is where a
+# packaged daemon finds it.
+install -d "$root/share/gna/sounds"
+install -m644 "$source_root"/assets/sounds/*.wav "$root/share/gna/sounds/"
 install -Dm644 "$source_root/assets/gna.svg" "$root/share/doc/gna/assets/gna.svg"
 install -Dm644 "$source_root/LICENSE" "$root/share/licenses/gna/LICENSE"
 
 printf 'installed gna to %s/bin/gna\n' "$root"
 printf 'installed (gna config) to %s\n' "$root/share/guile/site/3.0/gna"
+printf 'installed the shipped sounds to %s\n' "$root/share/gna/sounds"
 printf 'start it where your session starts applications: gna owns\n'
 printf 'org.freedesktop.Notifications, so nothing else may hold that name\n'

@@ -490,6 +490,8 @@ fn apply_settings(mut settings: Settings) -> bool {
         service.set_default_timeout(settings.timeout);
         service.set_max_history(settings.max_history);
         service.set_rules(settings.rules.clone());
+        service.set_sound(settings.sound_file.clone());
+        service.set_coalesce_window(settings.coalesce_window.max(0) as u64);
     }
 
     apply_history_settings(
@@ -694,6 +696,8 @@ fn activate(application: &gtk::Application) {
     service.set_default_timeout(settings.timeout);
     service.set_max_history(settings.max_history);
     service.set_rules(settings.rules.clone());
+    service.set_sound(settings.sound_file.clone());
+    service.set_coalesce_window(settings.coalesce_window.max(0) as u64);
     service.set_dnd(settings.do_not_disturb);
 
     if settings.persist {

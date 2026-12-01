@@ -87,6 +87,12 @@ pub fn encode(notifications: &[Notification], next_id: u32) -> String {
             field(&mut output, "stack-tag", stack_tag);
         }
 
+        if let Some(sound) = &notification.sound {
+            field(&mut output, "sound", &sound.to_string_lossy());
+        }
+
+        field(&mut output, "repeats", &notification.repeats.to_string());
+
         if let Some(desktop_entry) = &notification.desktop_entry {
             field(&mut output, "desktop-entry", desktop_entry);
         }
@@ -176,6 +182,8 @@ pub fn parse(text: &str) -> Result<History, String> {
                 notification.progress = value.parse().ok().map(|progress: u8| progress.min(100));
             }
             "stack-tag" => notification.stack_tag = Some(unescape(value)),
+            "sound" => notification.sound = Some(PathBuf::from(unescape(value))),
+            "repeats" => notification.repeats = value.parse().unwrap_or(1).max(1),
             "action" => {
                 let (id, label) = value.split_once('\t').unwrap_or((value, ""));
 
@@ -276,6 +284,8 @@ fn template() -> Notification {
         expire_timeout: -1,
         progress: None,
         stack_tag: None,
+        sound: None,
+        repeats: 1,
         actions: Vec::new(),
     }
 }
@@ -395,6 +405,8 @@ mod tests {
             expire_timeout: 4_000,
             progress: None,
             stack_tag: None,
+            sound: None,
+            repeats: 1,
             actions: vec![Action {
                 id: "default".to_owned(),
                 label: "Open".to_owned(),

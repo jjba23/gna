@@ -65,6 +65,8 @@ rustPlatform.buildRustPackage (finalAttrs: {
     install -Dm644 NEWS.org $out/share/doc/gna/NEWS.org
     install -d $out/share/doc/gna/contrib
     cp -R contrib/. $out/share/doc/gna/contrib/
+    install -d $out/share/gna/sounds
+    install -m644 assets/sounds/*.wav $out/share/gna/sounds/
     install -Dm644 assets/gna.svg $out/share/doc/gna/assets/gna.svg
     install -Dm644 LICENSE $out/share/licenses/gna/LICENSE
 

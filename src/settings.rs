@@ -26,7 +26,7 @@ use crate::rules::{Pattern, Rule, urgency, urgency_from_number};
 use crate::scheme::SchemeValue;
 use crate::{Style, SurfaceLayer, ToastPosition, VERSION};
 
-pub use crate::notifications::{DEFAULT_MAX_HISTORY, MAX_HISTORY_LIMIT};
+pub use crate::notifications::{DEFAULT_COALESCE_MS, DEFAULT_MAX_HISTORY, MAX_HISTORY_LIMIT};
 
 /// How long a toast lives when a client leaves the decision to the daemon,
 /// in milliseconds.  This is the protocol's `-1`, and the value Gná has
@@ -42,6 +42,14 @@ pub const DEFAULT_TOAST_WIDTH: i32 = 404;
 pub const DEFAULT_PANEL_WIDTH: i32 = 404;
 /// The gap between a surface and the edge of the output.
 pub const DEFAULT_MARGIN: i32 = 8;
+
+/// How long between two sounds, when a settings file does not say.  A
+/// notification sound is an interruption; five in a second is a nuisance, so
+/// one is played and the rest are silent until the interval has passed.
+pub const DEFAULT_SOUND_INTERVAL_MS: i64 = 2_000;
+
+/// The longest interval a settings file may ask for.
+const MAX_SOUND_INTERVAL_MS: i64 = 60_000;
 /// The narrowest and widest a settings file may ask for.  A toast narrower than
 /// its icon and a surface wider than most screens are not useful answers.
 const MIN_TOAST_WIDTH: i32 = 200;
@@ -85,6 +93,19 @@ pub struct Settings {
     /// The connector name of the monitor to draw on, when the settings name
     /// one: `#f` leaves the choice to the compositor.
     pub output: Option<String>,
+    /// The sound every notification plays, as the file wrote it: a path, a
+    /// name of one of the shipped sounds, or `#f` for silence.
+    pub sound: Option<String>,
+    /// The sound resolved to a file, when the settings named one that exists.
+    pub sound_file: Option<PathBuf>,
+    /// The player to run, when the settings name one instead of letting Gná
+    /// find the first that is installed.
+    pub sound_player: Option<String>,
+    /// How long between two sounds, in milliseconds.  Zero sounds every time.
+    pub sound_min_interval: i64,
+    /// How long two identical notifications fold into one, in milliseconds.
+    /// Zero keeps every notification its own.
+    pub coalesce_window: i64,
     /// The rules a notification is measured against before it is stored, in
     /// the order the file wrote them.
     pub rules: Vec<Rule>,
@@ -108,6 +129,11 @@ impl Default for Settings {
             margin: DEFAULT_MARGIN,
             layer: SurfaceLayer::default(),
             output: None,
+            sound: None,
+            sound_file: None,
+            sound_player: None,
+            sound_min_interval: DEFAULT_SOUND_INTERVAL_MS,
+            coalesce_window: DEFAULT_COALESCE_MS as i64,
             rules: Vec::new(),
             warnings: Vec::new(),
         }
@@ -235,6 +261,28 @@ impl Settings {
                     Some(_) => settings.output = None,
                     None => settings.warn(key, "a connector name", value),
                 },
+                "sound" => match text(value) {
+                    Some(name) if !name.is_empty() => settings.sound = Some(name),
+                    Some(_) => settings.sound = None,
+                    None => settings.warn(key, "a sound file or a shipped sound name", value),
+                },
+                "sound-player" => match text(value) {
+                    Some(name) if !name.is_empty() => settings.sound_player = Some(name),
+                    Some(_) => settings.sound_player = None,
+                    None => settings.warn(key, "a player name or a program path", value),
+                },
+                "sound-min-interval" => match integer(value) {
+                    Some(interval) => {
+                        settings.sound_min_interval = interval.clamp(0, MAX_SOUND_INTERVAL_MS);
+                    }
+                    None => settings.warn(key, "milliseconds", value),
+                },
+                "coalesce-window" => match integer(value) {
+                    Some(window) => {
+                        settings.coalesce_window = window.clamp(0, MAX_SOUND_INTERVAL_MS);
+                    }
+                    None => settings.warn(key, "milliseconds", value),
+                },
                 // Rules are a list of `gna-rule` alists; an entry that is not
                 // one is named and skipped, so one bad rule costs one rule.
                 "rules" => match value {
@@ -300,6 +348,43 @@ impl Settings {
         }
     }
 
+    /// Resolve `#:sound` and every rule's `#:sound` to a file, the way the
+    /// stylesheet is resolved: a bare name is one of the shipped sounds, a
+    /// relative path is relative to the settings file, and an absolute path is
+    /// itself.  A sound that is not there is a warning and a silence, not a
+    /// daemon that refuses to start.
+    #[cfg(feature = "guile")]
+    fn resolve_sounds(&mut self, config: &Path) {
+        if let Some(name) = self.sound.clone() {
+            match crate::sound::resolve(&name, Some(config)) {
+                Some(path) => self.sound_file = Some(path),
+                None => {
+                    self.sound_file = None;
+
+                    self.warnings
+                        .push(format!("could not find the sound {name}"));
+                }
+            }
+        }
+
+        for (position, rule) in self.rules.iter_mut().enumerate() {
+            let Some(name) = rule.sound.clone() else {
+                continue;
+            };
+
+            match crate::sound::resolve(&name, Some(config)) {
+                Some(path) => rule.sound = Some(path.to_string_lossy().into_owned()),
+                None => {
+                    self.warnings.push(format!(
+                        "'rules' entry {}: could not find the sound {name}; the rule stays silent",
+                        position + 1
+                    ));
+                    rule.sound = None;
+                }
+            }
+        }
+    }
+
     /// Replace the stylesheet, path and contents both.  A `--style-css` on the
     /// command line is applied this way, on every load, so it keeps beating the
     /// configured one.
@@ -339,6 +424,10 @@ impl Settings {
              margin: {}\n\
              layer: {}\n\
              output: {}\n\
+             sound: {}\n\
+             sound-player: {}\n\
+             sound-min-interval: {}\n\
+             coalesce-window: {}\n\
              rules: {}\n",
             config.display(),
             self.style_css
@@ -370,6 +459,16 @@ impl Settings {
             self.margin,
             self.layer.name(),
             self.output.as_deref().unwrap_or("-"),
+            show(
+                &self
+                    .sound_file
+                    .as_ref()
+                    .map(|path| path.display().to_string())
+                    .or_else(|| self.sound.clone()),
+            ),
+            show(&self.sound_player),
+            self.sound_min_interval,
+            self.coalesce_window,
             self.rules.len(),
         );
 
@@ -459,6 +558,21 @@ fn rule_from_alist(entries: &[(String, SchemeValue)], position: usize) -> (Rule,
             },
             "transient?" => match flag(value) {
                 Some(transient) => rule.set_transient = Some(transient),
+                None => warn_rule(key, value, position, "#t or #f", &mut warnings),
+            },
+            "sound" => match text(value) {
+                Some(sound) if !sound.is_empty() => rule.sound = Some(sound),
+                Some(_) => rule.mute = true,
+                None => warn_rule(
+                    key,
+                    value,
+                    position,
+                    "a sound file or a shipped sound name",
+                    &mut warnings,
+                ),
+            },
+            "mute?" => match flag(value) {
+                Some(flag) => rule.mute = flag,
                 None => warn_rule(key, value, position, "#t or #f", &mut warnings),
             },
             // A key this build does not know is the file's business.
@@ -666,6 +780,7 @@ pub fn load(config: &Path) -> Result<Settings, String> {
         let mut settings = Settings::from_alist(&entries);
 
         settings.resolve_style_css(config);
+        settings.resolve_sounds(config);
 
         Ok(settings)
     })
@@ -957,6 +1072,84 @@ mod tests {
         assert_eq!(unusable.output, None);
         assert_eq!(unusable.margin, DEFAULT_MARGIN);
         assert_eq!(unusable.warnings.len(), 3);
+    }
+
+    #[test]
+    fn sound_settings_are_read_and_clamped() {
+        let settings = Settings::from_alist(&[
+            ("sound".to_owned(), SchemeValue::Text("chime".to_owned())),
+            (
+                "sound-player".to_owned(),
+                SchemeValue::Text("paplay".to_owned()),
+            ),
+            ("sound-min-interval".to_owned(), SchemeValue::Integer(500)),
+            ("coalesce-window".to_owned(), SchemeValue::Integer(250)),
+        ]);
+
+        assert!(settings.warnings.is_empty(), "{:?}", settings.warnings);
+        assert_eq!(settings.sound.as_deref(), Some("chime"));
+        assert_eq!(settings.sound_player.as_deref(), Some("paplay"));
+        assert_eq!(settings.sound_min_interval, 500);
+        assert_eq!(settings.coalesce_window, 250);
+
+        let clamped = Settings::from_alist(&[
+            ("sound-min-interval".to_owned(), SchemeValue::Integer(-10)),
+            ("coalesce-window".to_owned(), SchemeValue::Integer(999_999)),
+        ]);
+
+        assert_eq!(clamped.sound_min_interval, 0);
+        assert_eq!(clamped.coalesce_window, 60_000);
+
+        let unusable = Settings::from_alist(&[
+            ("sound".to_owned(), SchemeValue::Integer(1)),
+            (
+                "coalesce-window".to_owned(),
+                SchemeValue::Text("soon".to_owned()),
+            ),
+        ]);
+
+        assert_eq!(unusable.sound, None);
+        assert_eq!(unusable.coalesce_window, DEFAULT_COALESCE_MS as i64);
+        assert_eq!(unusable.warnings.len(), 2);
+    }
+
+    #[test]
+    fn a_rule_can_name_a_sound_or_mute() {
+        let settings = Settings::from_alist(&[(
+            "rules".to_owned(),
+            SchemeValue::List(vec![
+                SchemeValue::Alist(vec![
+                    ("app-name".to_owned(), SchemeValue::Text("Mail".to_owned())),
+                    ("sound".to_owned(), SchemeValue::Text("bell".to_owned())),
+                ]),
+                SchemeValue::Alist(vec![
+                    ("app-name".to_owned(), SchemeValue::Text("Chat".to_owned())),
+                    ("mute?".to_owned(), SchemeValue::Bool(true)),
+                ]),
+            ]),
+        )]);
+
+        assert_eq!(settings.rules[0].sound.as_deref(), Some("bell"));
+        assert!(!settings.rules[0].mute);
+        assert!(settings.rules[1].mute);
+    }
+
+    #[test]
+    fn print_config_writes_the_sound() {
+        let settings = Settings {
+            sound: Some("chime".to_owned()),
+            sound_file: Some(PathBuf::from("/usr/share/gna/sounds/chime.wav")),
+            sound_player: Some("paplay".to_owned()),
+            sound_min_interval: 3000,
+            coalesce_window: 500,
+            ..Settings::default()
+        };
+        let rendered = settings.render(Path::new("/tmp/settings.scm"));
+
+        assert!(rendered.contains("sound: /usr/share/gna/sounds/chime.wav\n"));
+        assert!(rendered.contains("sound-player: paplay\n"));
+        assert!(rendered.contains("sound-min-interval: 3000\n"));
+        assert!(rendered.contains("coalesce-window: 500\n"));
     }
 
     #[test]

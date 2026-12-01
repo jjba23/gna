@@ -64,6 +64,10 @@ fn main() {
  #:margin 16
  #:layer 'top
  #:output "eDP-1"
+ #:sound "chime"
+ #:sound-player "paplay"
+ #:sound-min-interval 3000
+ #:coalesce-window 500
  #:rules (list (gna-rule #:app-name "notify-send"
                         #:summary "*build*"
                         #:ignore? #t)
@@ -99,6 +103,19 @@ fn main() {
     assert_eq!(full.margin, 16);
     assert_eq!(full.layer, SurfaceLayer::Top);
     assert_eq!(full.output.as_deref(), Some("eDP-1"));
+    // A shipped sound is found by name: the checkout's assets are on the
+    // search path in a debug build, exactly as the Scheme module is.
+    assert_eq!(full.sound.as_deref(), Some("chime"));
+    assert!(
+        full.sound_file
+            .as_deref()
+            .is_some_and(|path| path.ends_with("assets/sounds/chime.wav")),
+        "{:?}",
+        full.sound_file
+    );
+    assert_eq!(full.sound_player.as_deref(), Some("paplay"));
+    assert_eq!(full.sound_min_interval, 3_000);
+    assert_eq!(full.coalesce_window, 500);
     assert!(full.warnings.is_empty(), "{:?}", full.warnings);
 
     // Rules arrive in the order the file wrote them, criteria and decisions
@@ -239,6 +256,10 @@ fn main() {
     assert!(printed.contains("margin: 16\n"));
     assert!(printed.contains("layer: top\n"));
     assert!(printed.contains("output: eDP-1\n"));
+    assert!(printed.contains("chime.wav\n"));
+    assert!(printed.contains("sound-player: paplay\n"));
+    assert!(printed.contains("sound-min-interval: 3000\n"));
+    assert!(printed.contains("coalesce-window: 500\n"));
     assert!(printed.contains("rules: 3\n"));
     assert!(printed.contains("rule 1: app-name=\"notify-send\" summary=\"*build*\" => ignore\n"));
     assert!(printed.contains("rule 2: match-urgency=critical => sticky\n"));

@@ -71,6 +71,8 @@
                    (urgency #f)
                    (transient? #f)
                    (sticky? #f)
+                   (sound #f)
+                   (mute? #f)
                    #:allow-other-keys)
   (list (cons 'app-name app-name)
         (cons 'desktop-entry desktop-entry)
@@ -84,7 +86,9 @@
         (cons 'timeout timeout)
         (cons 'urgency urgency)
         (cons 'transient? transient?)
-        (cons 'sticky? sticky?)))
+        (cons 'sticky? sticky?)
+        (cons 'sound sound)
+        (cons 'mute? mute?)))
 
 ;; The entry point: how this configuration wants the daemon to look and
 ;; behave.  It returns the alist and remembers it for `(gna-settings)`.
@@ -110,6 +114,13 @@
                (margin #f)
                (layer #f)
                (output #f)
+               ;; Sound: a file or the name of a shipped sound, the player that
+               ;; should run it, how long between two sounds, and how long two
+               ;; identical notifications fold into one.
+               (sound #f)
+               (sound-player #f)
+               (sound-min-interval #f)
+               (coalesce-window #f)
                ;; The centre's own behaviour.
                (do-not-disturb? #f)
                (timeout #f)
@@ -141,6 +152,10 @@
               (cons 'margin margin)
               (cons 'layer layer)
               (cons 'output output)
+              (cons 'sound sound)
+              (cons 'sound-player sound-player)
+              (cons 'sound-min-interval sound-min-interval)
+              (cons 'coalesce-window coalesce-window)
               (cons 'do-not-disturb? do-not-disturb?)
               (cons 'timeout timeout)
               (cons 'max-toasts max-toasts)

@@ -399,6 +399,12 @@ struct State {
     margin: i32,
     layer: SurfaceLayer,
     output: Option<String>,
+    /// How sounds are played: the player the settings named (or nothing, for
+    /// the first one installed), the least time between two of them, and when
+    /// the last one ran.
+    sound_player: Option<String>,
+    sound_interval: Duration,
+    last_sound: Option<Instant>,
     /// Whether the windows have become layer surfaces yet: until they have,
     /// anchoring and margins would only produce warnings.
     layered: bool,
@@ -576,6 +582,11 @@ impl NotificationCenter {
             margin: DEFAULT_MARGIN,
             layer: SurfaceLayer::default(),
             output: None,
+            sound_player: None,
+            sound_interval: Duration::from_millis(
+                crate::settings::DEFAULT_SOUND_INTERVAL_MS as u64,
+            ),
+            last_sound: None,
             layered: false,
         }));
         let center = Self { inner };
@@ -725,6 +736,8 @@ impl NotificationCenter {
             state.margin = settings.margin;
             state.layer = settings.layer;
             state.output = settings.output.clone();
+            state.sound_player = settings.sound_player.clone();
+            state.sound_interval = Duration::from_millis(settings.sound_min_interval.max(0) as u64);
 
             state.toasts.set_limit(settings.max_toasts)
         };
@@ -1004,6 +1017,11 @@ impl NotificationCenter {
     }
 
     fn posted(&self, id: u32) {
+        // The sound follows the notification, not the surface: a notice that
+        // arrives while the centre is open still tells you it arrived, and a
+        // burst of them still makes one sound.
+        self.play_sound(id);
+
         if self.is_visible() {
             self.rebuild_panel();
             // The centre does not show transient notices, and no toast was
@@ -1025,6 +1043,42 @@ impl NotificationCenter {
 
         self.start_timer(&notification);
         self.rebuild_toasts();
+    }
+
+    /// Play the sound a notification carries, if the last one was long enough
+    /// ago.  The interval is what keeps a burst from becoming a rattle; the
+    /// store has already decided *whether* this notification sounds at all.
+    fn play_sound(&self, id: u32) {
+        let (file, player, interval, last) = {
+            let state = self.inner.borrow();
+            let Some(notification) = state.service.notification(id) else {
+                return;
+            };
+
+            (
+                notification.sound,
+                state.sound_player.clone(),
+                state.sound_interval,
+                state.last_sound,
+            )
+        };
+        let Some(file) = file else {
+            return;
+        };
+
+        let now = Instant::now();
+
+        if !crate::sound::due(last, now, interval) {
+            return;
+        }
+
+        // The clock starts before the spawn: a player that fails must not turn
+        // into one error per notification.
+        self.inner.borrow_mut().last_sound = Some(now);
+
+        if let Err(message) = crate::sound::play(&file, player.as_deref()) {
+            eprintln!("gna: {message}");
+        }
     }
 
     fn close_transient(&self, id: u32) {
@@ -1438,6 +1492,20 @@ impl NotificationCenter {
         summary.set_ellipsize(gtk::pango::EllipsizeMode::End);
         text.append(&summary);
         head.append(&text);
+
+        // A notification that stands for a burst says so: the count is the
+        // difference between one card and five, and it belongs on the card.
+        if notification.repeats > 1 {
+            let repeats = gtk::Label::new(Some(&format!("×{}", notification.repeats)));
+
+            repeats.add_css_class("gna-repeat-count");
+            repeats.set_valign(gtk::Align::Center);
+            repeats.set_tooltip_text(Some(&format!(
+                "{} identical notifications, folded into one",
+                notification.repeats
+            )));
+            head.append(&repeats);
+        }
 
         close.set_valign(gtk::Align::Start);
         head.append(&close);
@@ -2317,6 +2385,8 @@ mod tests {
             expire_timeout: -1,
             progress: None,
             stack_tag: None,
+            sound: None,
+            repeats: 1,
             actions: Vec::new(),
         }
     }

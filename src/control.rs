@@ -286,6 +286,14 @@ pub fn json(notifications: &[Notification]) -> String {
 
         output.push(',');
         push_optional(&mut output, "stack_tag", notification.stack_tag.as_deref());
+        output.push(',');
+        push_optional(
+            &mut output,
+            "sound",
+            notification.sound.as_deref().and_then(|path| path.to_str()),
+        );
+        output.push(',');
+        push_number(&mut output, "repeats", u64::from(notification.repeats));
         output.push_str(",\"actions\":[");
 
         for (position, action) in notification.actions.iter().enumerate() {
@@ -389,6 +397,8 @@ mod tests {
             expire_timeout: 4_000,
             progress: Some(40),
             stack_tag: None,
+            sound: None,
+            repeats: 1,
             actions: vec![Action {
                 id: "default".to_owned(),
                 label: "Open".to_owned(),
@@ -409,6 +419,8 @@ mod tests {
         assert!(body.contains("\"read\":true"));
         assert!(body.contains("\"progress\":40"));
         assert!(body.contains("\"stack_tag\":null"));
+        assert!(body.contains("\"sound\":null"));
+        assert!(body.contains("\"repeats\":1"));
         assert!(body.contains(r#""actions":[{"id":"default","label":"Open"}]"#));
     }
 
