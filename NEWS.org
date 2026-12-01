@@ -4,6 +4,66 @@
 All notable changes to Gná. Changes are listed per release, and within each
 release under what was added, changed or verified.
 
+** v0.5.0 (2026-12-01)
+
+*** Added
+
+- *Rules, so a settings file can decide what not to interrupt you with.*  A
+  =#:rules= list of =(gna-rule …)= filters notifications by application,
+  desktop entry, summary, body, category, urgency, transience and
+  actionability — text matches with shell-style globs, case-blind — and can
+  ignore a notification, give it a lifetime, make it sticky, replace its
+  urgency or make it transient.  Rules apply in the order they are written and
+  a later rule sees what an earlier one decided, which is how "critical notices
+  stick" and "the Volume app gets 1.2 seconds" fit in one file.
+  =--print-config= lists every rule, one line each.
+
+- *A control interface, and a command line that speaks it.*
+  =org.jointhefreeworld.gna.Control= answers =Dismiss=, =DismissAll=,
+  =SetDnd=, =GetDnd=, =Count=, =GetNotifications= (JSON), =RestoreLast=,
+  =ToggleCentre= and =Reload= — the questions =dunstctl= and =makoctl= answer.
+  =gna --count=, =--list=, =--dnd on|off|toggle=, =--dismiss ID=,
+  =--close-all=, =--restore= and =--reload= are thin clients of it: no display
+  connection, no second daemon, and a clean =1= when nothing is running.
+
+- *The hints Gná used to ignore.*  =resident= keeps a notification's record
+  when an action is invoked (the toast goes, the card stays); =value= draws a
+  client's own 0–100 progress bar under the card, with the countdown's thinner
+  bar below it; and =x-dunst-stack-tag= (with its
+  =x-canonical-private-synchronous= alias) makes a volume or brightness OSD
+  replace its own toast instead of stacking on it.  All three are stored in the
+  history file, so a restart does not forget them.
+
+- *Pointer buttons on a toast*, as the other daemons bind them: the left button
+  invokes the default action (or opens the centre when there is none), the
+  middle button dismisses the toast, and the right button opens the centre.
+
+- *A comparison with mako and dunst* in the README: what matches, what Gná has
+  that they do not, what they have that Gná does not, and which differences are
+  deliberate — no regex engine, no format strings, no scripting hooks, no
+  sounds, and a three-tag markup whitelist.
+
+*** Fixed
+
+- *A do-not-disturb change made from outside the centre no longer takes the
+  daemon down.*  The toggle button reports the daemon's state; setting it
+  emitted =toggled= synchronously while the centre still held the state, so any
+  change that did not come from the button itself — a settings reload, or the
+  new =--dnd= — panicked on the re-entrant borrow.  The button is now updated
+  with the state borrow dropped.
+
+- *A notification a rule drops is answered, not ignored.*  The protocol's
+  =Notify= gets an id even when a rule drops the notification; the id names
+  nothing afterwards, and no toast, card, history entry or signal is produced.
+
+*** Verified
+
+- In a live niri session: a =value= hint draws its bar, a critical notification
+  made sticky by a rule never carries a countdown, two =x-dunst-stack-tag=
+  notices leave one card, an ignored application leaves nothing, =--count= and
+  =--list= agree with the cards, =--reload= installs a newly written rule, and
+  =--dnd= round-trips without a panic.
+
 ** v0.4.1 (2026-12-01)
 
 *** Fixed

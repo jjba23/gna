@@ -935,14 +935,19 @@ impl NotificationCenter {
         self.rebuild_toasts();
 
         let dnd = self.inner.borrow().service.has_dnd();
-
-        {
+        // Setting the button is a report, not an intention: `set_active` emits
+        // `toggled` synchronously, and that handler reads the state this
+        // function was holding.  The flag says "the daemon is talking", and the
+        // borrow is dropped before the signal so the handler can read it.
+        let button = {
             let mut state = self.inner.borrow_mut();
 
             state.updating_dnd = true;
-            state.dnd.set_active(dnd);
-            state.updating_dnd = false;
-        }
+            state.dnd.clone()
+        };
+
+        button.set_active(dnd);
+        self.inner.borrow_mut().updating_dnd = false;
 
         // Turning do-not-disturb on dismisses what is already waiting in the
         // corner; the history keeps it.
@@ -1440,7 +1445,7 @@ impl NotificationCenter {
 
             let button = gtk::Button::with_label(&action.label);
             let action_id = action.id.clone();
-            let action_service = service.clone();
+            let action_center = self.inner.clone();
 
             button.add_css_class("gna-notification-action");
 
@@ -1449,7 +1454,10 @@ impl NotificationCenter {
             }
 
             button.connect_clicked(move |_| {
-                action_service.invoke(id, Some(&action_id));
+                NotificationCenter {
+                    inner: action_center.clone(),
+                }
+                .invoke(id, Some(&action_id), toast);
             });
             footer.append(&button);
             shown += 1;
@@ -1457,6 +1465,12 @@ impl NotificationCenter {
 
         if footer.first_child().is_some() {
             card.append(&footer);
+        }
+
+        // A client that sends the `value` hint is telling the user how far a
+        // job has got; the countdown bar, when there is one, stays below it.
+        if let Some(value) = notification.progress {
+            card.append(&progress_meter(value, toast));
         }
 
         if let Some(progress) = progress {
@@ -1467,10 +1481,10 @@ impl NotificationCenter {
             // Only the reading area opens or invokes.  Putting the gesture on
             // the whole card also caught presses meant for its buttons, which
             // made closing a notification fire its default action.
-            self.attach_card_click(&text, id, toast, &service);
+            self.attach_card_click(&text, id, toast);
 
             if let Some(body) = &body {
-                self.attach_card_click(body, id, toast, &service);
+                self.attach_card_click(body, id, toast);
             }
         }
 
@@ -1496,21 +1510,51 @@ impl NotificationCenter {
                 }
             });
             card.add_controller(motion);
+
+            // The pointer buttons a toast answers, as mako and dunst do it: the
+            // left button acts or opens the centre (on the text, so a button
+            // press is not mistaken for it), the middle button dismisses, and
+            // the right button opens the centre to read more.
+            let middle = gtk::GestureClick::new();
+            let middle_inner = self.inner.clone();
+
+            middle.set_button(gdk::BUTTON_MIDDLE);
+            middle.connect_released(move |_, presses, _, _| {
+                if presses == 1 {
+                    let service = NotificationCenter {
+                        inner: middle_inner.clone(),
+                    }
+                    .inner
+                    .borrow()
+                    .service
+                    .clone();
+
+                    service.close(id);
+                }
+            });
+            card.add_controller(middle);
+
+            let right = gtk::GestureClick::new();
+            let right_inner = self.inner.clone();
+
+            right.set_button(gdk::BUTTON_SECONDARY);
+            right.connect_released(move |_, presses, _, _| {
+                if presses == 1 {
+                    NotificationCenter {
+                        inner: right_inner.clone(),
+                    }
+                    .show();
+                }
+            });
+            card.add_controller(right);
         }
 
         card
     }
 
-    fn attach_card_click(
-        &self,
-        target: &impl IsA<gtk::Widget>,
-        id: u32,
-        toast: bool,
-        service: &NotificationService,
-    ) {
+    fn attach_card_click(&self, target: &impl IsA<gtk::Widget>, id: u32, toast: bool) {
         let gesture = gtk::GestureClick::new();
         let weak = Rc::downgrade(&self.inner);
-        let service = service.clone();
 
         gesture.set_button(gdk::BUTTON_PRIMARY);
         gesture.connect_released(move |_, presses, _, _| {
@@ -1531,13 +1575,29 @@ impl NotificationCenter {
                 .iter()
                 .any(|action| action.id == "default")
             {
-                service.invoke(id, Some("default"));
+                center.invoke(id, Some("default"), toast);
             } else if toast {
                 center.show();
             }
         });
         target.add_controller(gesture);
         target.set_cursor_from_name(Some("pointer"));
+    }
+
+    /// Invoke an action on behalf of a card or a toast.  A `resident`
+    /// notification keeps its record when an action runs, so the toast that
+    /// showed it is the one thing that has to go.
+    fn invoke(&self, id: u32, action: Option<&str>, toast: bool) {
+        let resident = self
+            .find(id)
+            .is_some_and(|notification| notification.resident);
+
+        self.inner.borrow().service.invoke(id, action);
+
+        if resident && toast && self.inner.borrow_mut().toasts.remove(id) {
+            self.cancel_timer(id);
+            self.rebuild_toasts();
+        }
     }
 
     fn rebuild_toasts(&self) {
@@ -2021,6 +2081,39 @@ fn lifetime_bar(fraction: f64) -> LifetimeBar {
     bar
 }
 
+/// A client's own progress, from the `value` hint: a track with a fill that is
+/// as wide as the fraction asked for.  The card's real width is only known once
+/// it is on screen, so the first frame uses the surface's width and the `map`
+/// signal replaces it with the one the card was given.
+fn progress_meter(value: u8, toast: bool) -> gtk::Box {
+    let fraction = f64::from(value.min(100)) / 100.0;
+    let fallback = if toast {
+        TOAST_WIDTH - 2 * 14 - 2
+    } else {
+        PANEL_WIDTH - 2 * 13 - 2
+    };
+    let track = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    let fill = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+
+    track.add_css_class("gna-progress");
+    track.set_hexpand(true);
+    fill.add_css_class("gna-progress-fill");
+    fill.set_halign(gtk::Align::Start);
+    fill.set_valign(gtk::Align::Fill);
+    fill.set_size_request((f64::from(fallback) * fraction).round() as i32, -1);
+    track.append(&fill);
+
+    track.connect_map(move |track| {
+        let width = track.width();
+
+        if width > 0 {
+            fill.set_size_request((f64::from(width) * fraction).round() as i32, -1);
+        }
+    });
+
+    track
+}
+
 fn set_body(label: &gtk::Label, body: &str) {
     if let Some(markup) = body_markup(body) {
         label.set_markup(&markup);
@@ -2393,6 +2486,21 @@ const BASE_CSS: &str = "
         border-radius: 999px;
         background: alpha(@gna_accent, 0.14);
     }
+    /* The client's own `value` hint: a progress bar the application drives,
+       with the countdown's thinner track below it when both are present. */
+    .gna-progress {
+        min-height: 4px;
+        border-radius: 999px;
+        background: alpha(@gna_fg, 0.10);
+    }
+    .gna-progress-fill {
+        min-height: 4px;
+        border-radius: 999px;
+        background: @gna_accent;
+    }
+    .gna-notification.critical .gna-progress-fill {
+        background: #e5484d;
+    }
     .gna-toast-progress-fill {
         min-height: 3px;
         padding: 0;
@@ -2437,9 +2545,12 @@ mod tests {
             category: None,
             urgency: 1,
             transient,
+            resident: false,
             read,
             timestamp_us,
             expire_timeout: -1,
+            progress: None,
+            stack_tag: None,
             actions: Vec::new(),
         }
     }

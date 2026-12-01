@@ -27,7 +27,7 @@ use gtk4 as gtk;
 use gna::history;
 use gna::notifications::{NotificationEvent, NotificationEventSubscription};
 use gna::settings::{self, Settings};
-use gna::{NotificationCenter, NotificationService, VERSION};
+use gna::{NotificationCenter, NotificationService, VERSION, control};
 
 const HELP: &str = "\
 gna -- a notification daemon for the desktop
@@ -42,6 +42,16 @@ Usage: gna [OPTIONS]
   --style-css FILE   Read extra stylesheet from FILE; beats the configured one
   -h, --help         Show this help
   -V, --version      Show the version
+
+Control the daemon that is already running (no display, no second daemon):
+
+  --dnd on|off|toggle  Set, clear or toggle do-not-disturb
+  --dismiss ID         Close one notification
+  --close-all          Close every notification
+  --restore            Show the newest notification in the corner again
+  --count              Print \"total unread\" for the running daemon
+  --list               Print the running daemon's notifications as JSON
+  --reload             Re-read the settings file in the running daemon
 
 Gná reads its own settings with libguile.  A file that says nothing gets the
 built-in palette, a file that raises is reported and the daemon keeps what it
@@ -58,6 +68,31 @@ struct Options {
     config: Option<PathBuf>,
     print_config: bool,
     style_css: Option<StyleSheet>,
+    /// One command for the daemon that is already running, when the command line
+    /// is one of those.  They are answered over D-Bus rather than forwarded
+    /// through the application: a `--count` has to print, and an activation
+    /// cannot reply.
+    control: Option<ControlCommand>,
+}
+
+/// The control commands the command line offers, mirroring the control
+/// interface one for one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ControlCommand {
+    Dnd(DndMode),
+    Dismiss(u32),
+    CloseAll,
+    Restore,
+    Count,
+    List,
+    Reload,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DndMode {
+    On,
+    Off,
+    Toggle,
 }
 
 /// A `--style-css` file, read once so a bad path is still the usage error it
@@ -125,6 +160,12 @@ fn main() -> ExitCode {
     // returns before GTK is started: it needs no display and no bus.
     if options.print_config {
         return print_config(&options);
+    }
+
+    // A control command talks to the daemon that is already running.  It does
+    // not start one and does not open a display connection.
+    if let Some(command) = &options.control {
+        return run_control(command);
     }
 
     let application = gtk::Application::builder()
@@ -208,12 +249,135 @@ fn parse_options(arguments: &[String]) -> Result<Options, String> {
                     css,
                 });
             }
+            "--dnd" => {
+                let mode = args
+                    .next()
+                    .ok_or_else(|| "--dnd needs on, off or toggle".to_owned())?;
+                let mode = match mode.as_str() {
+                    "on" | "true" | "1" => DndMode::On,
+                    "off" | "false" | "0" => DndMode::Off,
+                    "toggle" => DndMode::Toggle,
+                    other => {
+                        return Err(format!("--dnd wants on, off or toggle (got '{other}')"));
+                    }
+                };
+
+                options.control = Some(ControlCommand::Dnd(mode));
+            }
+            "--dismiss" => {
+                let id = args
+                    .next()
+                    .ok_or_else(|| "--dismiss needs a notification id".to_owned())?;
+                let id = id
+                    .parse::<u32>()
+                    .map_err(|_| format!("--dismiss wants a whole number (got '{id}')"))?;
+
+                options.control = Some(ControlCommand::Dismiss(id));
+            }
+            "--close-all" => options.control = Some(ControlCommand::CloseAll),
+            "--restore" => options.control = Some(ControlCommand::Restore),
+            "--count" => options.control = Some(ControlCommand::Count),
+            "--list" => options.control = Some(ControlCommand::List),
+            "--reload" => options.control = Some(ControlCommand::Reload),
             "-h" | "--help" | "-V" | "--version" => {}
             other => return Err(format!("unknown option '{other}'")),
         }
     }
 
     Ok(options)
+}
+
+// ---------------------------------------------------------------------------
+// Control
+// ---------------------------------------------------------------------------
+
+/// Run one control command against the daemon that is already running, and
+/// print what a script wants from it.  Nothing here starts a daemon: a control
+/// command that started one would change the session instead of reading it.
+fn run_control(command: &ControlCommand) -> ExitCode {
+    match command {
+        ControlCommand::Dnd(mode) => {
+            let current = match control::call("GetDnd", None) {
+                Ok(value) => control::one::<bool>(&value).unwrap_or(false),
+                Err(message) => return control_error(&message),
+            };
+            let wanted = match mode {
+                DndMode::On => true,
+                DndMode::Off => false,
+                DndMode::Toggle => !current,
+            };
+
+            match control::call("SetDnd", Some(&(wanted,).to_variant())) {
+                Ok(value) => {
+                    println!(
+                        "do-not-disturb: {}",
+                        control::one::<bool>(&value).unwrap_or(wanted)
+                    );
+
+                    ExitCode::SUCCESS
+                }
+                Err(message) => control_error(&message),
+            }
+        }
+        ControlCommand::Dismiss(id) => match control::call("Dismiss", Some(&(*id,).to_variant())) {
+            Ok(value) if control::one::<bool>(&value).unwrap_or(false) => ExitCode::SUCCESS,
+            Ok(_) => control_error(&format!("no notification {id}")),
+            Err(message) => control_error(&message),
+        },
+        ControlCommand::CloseAll => match control::call("DismissAll", None) {
+            Ok(value) => {
+                println!("closed {}", control::one::<u32>(&value).unwrap_or(0));
+
+                ExitCode::SUCCESS
+            }
+            Err(message) => control_error(&message),
+        },
+        ControlCommand::Restore => match control::call("RestoreLast", None) {
+            Ok(value) => match control::one::<u32>(&value).unwrap_or(0) {
+                0 => control_error("nothing to restore"),
+                id => {
+                    println!("{id}");
+
+                    ExitCode::SUCCESS
+                }
+            },
+            Err(message) => control_error(&message),
+        },
+        ControlCommand::Count => match control::call("Count", None) {
+            Ok(value) => match control::one::<(u32, u32)>(&value) {
+                Some((total, unread)) => {
+                    println!("{total} {unread}");
+
+                    ExitCode::SUCCESS
+                }
+                None => control_error("the daemon answered with no count"),
+            },
+            Err(message) => control_error(&message),
+        },
+        ControlCommand::List => match control::call("GetNotifications", None) {
+            Ok(value) => match control::one::<String>(&value) {
+                Some(body) => {
+                    println!("{body}");
+
+                    ExitCode::SUCCESS
+                }
+                None => control_error("the daemon answered with no notifications"),
+            },
+            Err(message) => control_error(&message),
+        },
+        ControlCommand::Reload => match control::call("Reload", None) {
+            Ok(_) => ExitCode::SUCCESS,
+            Err(message) => control_error(&message),
+        },
+    }
+}
+
+/// A control command that could not be answered is not a usage error: the
+/// command line was fine, the daemon was not there.
+fn control_error(message: &str) -> ExitCode {
+    eprintln!("gna: {message}");
+
+    ExitCode::from(1)
 }
 
 // ---------------------------------------------------------------------------
@@ -325,6 +489,7 @@ fn apply_settings(mut settings: Settings) -> bool {
     if let Some(service) = SERVICE.with(|slot| slot.borrow().clone()) {
         service.set_default_timeout(settings.timeout);
         service.set_max_history(settings.max_history);
+        service.set_rules(settings.rules.clone());
     }
 
     apply_history_settings(
@@ -528,6 +693,7 @@ fn activate(application: &gtk::Application) {
     service.start();
     service.set_default_timeout(settings.timeout);
     service.set_max_history(settings.max_history);
+    service.set_rules(settings.rules.clone());
     service.set_dnd(settings.do_not_disturb);
 
     if settings.persist {
@@ -560,6 +726,23 @@ fn activate(application: &gtk::Application) {
 
     NotificationCenter::install(Some(center.clone()));
     CENTER.with(|slot| *slot.borrow_mut() = Some(center.clone()));
+
+    // The control interface's two application-shaped commands.  They are added
+    // here, after the early return above, so a forwarded invocation does not add
+    // them a second time.
+    let toggle_action = gio::SimpleAction::new(control::TOGGLE_ACTION, None);
+
+    toggle_action.connect_activate(|_, _| {
+        if let Some(center) = CENTER.with(|slot| slot.borrow().clone()) {
+            center.toggle();
+        }
+    });
+    application.add_action(&toggle_action);
+
+    let reload_action = gio::SimpleAction::new(control::RELOAD_ACTION, None);
+
+    reload_action.connect_activate(|_, _| reload_settings());
+    application.add_action(&reload_action);
 
     if show {
         center.show();

@@ -29,6 +29,7 @@
 
 (define-module (gna config)
   #:export (gna!
+            gna-rule
             gna-settings
             gna-reset!))
 
@@ -43,6 +44,47 @@
 (define (gna-reset!)
   (set! *settings* #f)
   *settings*)
+
+;; One rule: the criteria a notification must meet, and what to do with the
+;; ones that do.  Every criterion that is set must match (they are ANDed); a
+;; rule with no criteria matches every notification, which is how a file sets a
+;; daemon-wide default.
+;;
+;; Text is matched with shell-style globs and without case: `*` is any run of
+;; characters, `?` one.  `#f` means "unset", so a criterion is only ever
+;; present-or-absent; that is why the boolean filters are spelled
+;; `#:match-transient?` and `#:match-actionable?` rather than sharing a name
+;; with the decision that sets them.
+(define* (gna-rule #:key
+                   ;; What it applies to.
+                   (app-name #f)
+                   (desktop-entry #f)
+                   (summary #f)
+                   (body #f)
+                   (category #f)
+                   (match-urgency #f)
+                   (match-transient? #f)
+                   (match-actionable? #f)
+                   ;; What it decides.
+                   (ignore? #f)
+                   (timeout #f)
+                   (urgency #f)
+                   (transient? #f)
+                   (sticky? #f)
+                   #:allow-other-keys)
+  (list (cons 'app-name app-name)
+        (cons 'desktop-entry desktop-entry)
+        (cons 'summary summary)
+        (cons 'body body)
+        (cons 'category category)
+        (cons 'match-urgency match-urgency)
+        (cons 'match-transient? match-transient?)
+        (cons 'match-actionable? match-actionable?)
+        (cons 'ignore? ignore?)
+        (cons 'timeout timeout)
+        (cons 'urgency urgency)
+        (cons 'transient? transient?)
+        (cons 'sticky? sticky?)))
 
 ;; The entry point: how this configuration wants the daemon to look and
 ;; behave.  It returns the alist and remembers it for `(gna-settings)`.
@@ -71,6 +113,9 @@
                (max-history #f)
                (ephemeral? #f)
                (position #f)
+               ;; The rules a notification is measured against before it is
+               ;; stored, in the order they are listed.
+               (rules #f)
                #:allow-other-keys)
   (set! *settings*
         (list (cons 'style-css style-css)
@@ -88,7 +133,8 @@
               (cons 'max-toasts max-toasts)
               (cons 'max-history max-history)
               (cons 'ephemeral? ephemeral?)
-              (cons 'position position)))
+              (cons 'position position)
+              (cons 'rules rules)))
   *settings*)
 
 ;; What the Rust reader asks for: the alist, or the empty list when the file

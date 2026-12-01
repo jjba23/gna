@@ -11,7 +11,7 @@ in a corner you choose and opens a notification centre when you ask.  It reads
 its own Scheme configuration with libguile, so there is no settings file in
 someone else's format and no shell in the loop.
 
-[[./badges/license-mit.svg]] [[./badges/version-0.4.1.svg]] [[./badges/rust-1.92+.svg]] [[./badges/gtk-4.18.svg]] [[./badges/guile-3.0.svg]]
+[[./badges/license-mit.svg]] [[./badges/version-0.5.0.svg]] [[./badges/rust-1.92+.svg]] [[./badges/gtk-4.18.svg]] [[./badges/guile-3.0.svg]]
 [[./badges/platform-linux-wayland.svg]]
 
 Named for Gná, Frigg's messenger, who rides through air and water to carry word
@@ -59,9 +59,29 @@ can tell you the battery is low, it is not a daemon.  Gná is.
   =actions=, =icon-static= and =persistence=.  It does not claim what it does not
   do.
 - *Hints it understands*: =desktop-entry=, =image-path=, =image-data=,
-  =category=, =urgency= and =transient=.
-- *Replacement, not duplication*: a client that sends =replaces_id= updates the
-  notification it owns, and the toast follows it.
+  =category=, =urgency=, =transient=, =resident=, =value= and the stack-tag
+  aliases.
+- *Replacement, not duplication*: a client that sends =replaces_id= updates
+  the notification it owns, and the toast follows it.  A client that only
+  tags its notices with =x-dunst-stack-tag= (or the freedesktop
+  =x-canonical-private-synchronous= spelling) gets the same treatment: a
+  volume or brightness OSD replaces its own toast instead of piling up.
+- *Rules that decide before anything is drawn.*  A =#:rules= list in the
+  settings file matches notifications by application, desktop entry, summary,
+  body, category, urgency, transience or actionability — with shell-style
+  globs — and can ignore, re-time, re-urge, make transient or stick a
+  notification.  Rules apply in the order they are written, so a later rule
+  sees what an earlier one decided.
+- *The hints a desktop actually sends*: =desktop-entry=, =image-path=,
+  =image-data=, =category=, =urgency=, =transient=, =resident= (invoking an
+  action keeps the record) and =value= (a 0–100 progress bar drawn under
+  the card).
+- *A control interface, not a private socket.*  =org.jointhefreeworld.gna.Control=
+  answers the questions =dunstctl= and =makoctl= answer — count, list, dismiss,
+  dismiss-all, restore, do-not-disturb, toggle the centre, reload — and
+  =gna --count=, =--list=, =--dnd=, =--dismiss=, =--close-all=, =--restore=
+  and =--reload= are thin clients of it; a script needs neither a display nor a
+  second daemon.
 - *Safe markup.*  Bodies may use =<b>=, =<i>= and =<u>=, and nothing else: every
   other tag is dropped and its text escaped, so a notification from any session
   client cannot spoof your UI or exhaust the renderer with a huge =<span>=.  The
@@ -73,9 +93,9 @@ can tell you the battery is low, it is not a daemon.  Gná is.
   =#:ephemeral? #t= keeps history in memory only.
 - *Toast timeouts are not history deletion.*  A timed notice leaves the corner
   but stays in the centre; a transient notice is the one that is closed with
-  reason 1 when its toast expires.  Gná does not implement the optional
-  =resident= hint: invoking an action dismisses the record.  =persistence= here
-  means across restarts, not across actions.
+  reason 1 when its toast expires.  A client that sends =resident= keeps its
+  record when an action is invoked: the toast goes, the card stays.
+  =persistence= here means across restarts, not across actions.
 
 ** The corner
 
@@ -89,7 +109,13 @@ can tell you the battery is low, it is not a daemon.  Gná is.
   clock so a long body cannot vanish mid-sentence.  A critical notice that leaves
   the decision to Gná stays until you dismiss it.
 - *Click a toast's text to open the centre.*  Read it, pause it, dismiss it, or
-  act on it — up to two action buttons are shown right on the toast.
+  act on it — up to two action buttons are shown right on the toast.  The
+  pointer buttons follow the daemons people know: the left button invokes the
+  default action (or opens the centre when there is none), the middle button
+  dismisses the toast and the right button opens the centre.
+- *A client's own progress bar.*  A notification that sends the =value= hint
+  shows it under the card, with the countdown's thinner bar below it when the
+  toast has a lifetime too.
 - *Pictures, not just glyphs.*  The icon tile shows the client's =image-data= or
   =image-path= as a picture; a monogram takes over when there is no icon.
 - *Critical notices* (=urgency= 2) are marked with a red stripe and a red lifetime
@@ -131,7 +157,8 @@ can tell you the battery is low, it is not a daemon.  Gná is.
 - *A stylesheet of your own*, appended to the generated one, with a documented
   set of CSS classes to hook into.
 - *A headless check.*  =gna --print-config= needs no display and no bus, so a
-  script or a bug report can show exactly what the daemon resolved.
+  script or a bug report can show exactly what the daemon resolved — including
+  every rule, one line each.
 
 ** The plumbing
 
@@ -141,6 +168,67 @@ can tell you the battery is low, it is not a daemon.  Gná is.
   =#:style-css=, so old invocations behave as they always did.
 - *No shell, no bar, no session dependency.*  Nothing about Gná assumes a
   particular compositor, panel or desktop environment.
+
+* How Gná compares to mako and dunst
+
+The two daemons this one is most often measured against are
+[[https://github.com/emersion/mako][mako]] and [[https://github.com/dunst-project/dunst][dunst]].  Both are older, both are excellent, and
+both have features Gná does not; Gná has a few they do not.  This is the
+honest table, read from mako's and dunst's own manuals, with the differences
+that are deliberate marked as such.
+
+| Capability                       | Gná                                    | mako                                    | dunst                                     |
+|----------------------------------+----------------------------------------+-----------------------------------------+-------------------------------------------|
+| Notification service (spec 1.2)  | yes                                    | yes                                     | yes                                       |
+| =replaces_id= replacement        | yes                                    | yes                                     | yes                                       |
+| Actions, default action          | yes (2 on a toast, 4 in the centre)    | yes (through bindings)                  | yes                                       |
+| Body markup                     | =b=, =i=, =u= only (deliberate)        | full Pango markup                       | full Pango markup                         |
+| Inline image data               | yes, bounded (2048 px, 8 MiB)          | yes                                     | yes                                       |
+| =resident= hint                  | yes                                    | no                                      | no                                        |
+| =value= progress bar             | yes                                    | yes                                     | yes                                       |
+| Stack tags                      | yes (=x-dunst-stack-tag=)               | no                                      | yes                                       |
+| Transient notices               | yes                                    | yes                                     | yes                                       |
+| Rules / criteria                | globs on 8 fields, 5 decisions         | regex criteria, style and bindings      | regex/glob, many attributes               |
+| Per-urgency behaviour           | via rules                              | via criteria                            | via =urgency_*= sections                  |
+| Ignore a notification           | yes (a rule)                           | criteria + =invisible=                  | yes (a rule)                              |
+| Grouping                        | centre groups by app; toasts stack     | =group-by= (one window per group)       | =stack_duplicates=                        |
+| Max visible at once             | =#:max-toasts=                          | =max-visible=                           | =notification_limit=                      |
+| History                         | persistent on disk, full centre        | in-memory ring (=max-history=)          | in-memory ring (=history_length=)         |
+| Search, filters, read state     | yes (the centre)                       | no                                      | no                                        |
+| Do not disturb                  | yes (one switch)                       | modes                                   | pause levels                              |
+| Notification timeouts           | yes, plus a countdown bar              | =default-timeout=, =ignore-timeout=     | timeouts per urgency                      |
+| Pause a toast by hovering       | yes                                    | no                                      | no                                        |
+| Pointer bindings                | fixed left / middle / right            | configurable actions (=exec= too)       | configurable actions (=exec= too)         |
+| Run a command per event         | no (control bus instead)               | =exec=, =on-notify=                     | =script=, =always_run_script=             |
+| Control interface               | =org.jointhefreeworld.gna.Control=     | =makoctl=                               | =dunstctl=                                |
+| Reload the settings             | watch + =--reload=                     | =makoctl reload=                        | =dunstctl reload=                         |
+| Anchor / corner                 | 4 corners                              | 9 anchors                               | =origin= + =offset=                       |
+| Layer, output, follow           | overlay, the compositor's choice       | configurable                            | configurable                              |
+| Width, padding, borders         | fixed 404, palette + CSS               | configurable, per criteria              | configurable, per urgency                 |
+| Format strings (=%s=, =%a=)      | no: fixed layout, restyle with CSS     | yes                                     | yes                                       |
+| Font                            | =#:font=, =#:font-size=                | Pango description                       | =font=, =line_height=                     |
+| Icon path, size, position       | GTK icon theme, tile sizes             | configurable                            | configurable                              |
+| Sounds                          | no                                     | via =exec=                              | =sound_name=, a player                    |
+| Configuration language          | Scheme, evaluated in-process           | ini                                     | ini                                       |
+| X11                             | yes (plain windows)                    | yes                                     | yes                                       |
+| Dependencies                    | Rust, GTK 4, Guile                     | C, Wayland/X11 libraries                | C, Wayland/X11, cairo, pango, …           |
+
+What Gná deliberately does differently:
+
+- *No regular expressions.*  Rules match with globs (=*=, =?=) and ignore case.
+  A dependency list that stays this short is worth more than a regex engine for
+  a filter a person writes once; write =*build*= where mako would say =build|=.
+- *No format strings.*  A notification's layout is Gná's, and the stylesheet is
+  where it changes.  =%s= templates are a second, weaker styling language beside
+  CSS.
+- *No scripting hooks.*  Running a command for every notification is what
+  =dunst= and =mako= offer; Gná offers a control bus instead, so a script asks
+  the daemon what happened rather than being started by it two hundred times a
+  day.
+- *No sounds.*  Gná carries no audio player.
+- *Markup stays small.*  =<b>=, =<i>= and =<u>= only: a notification arrives
+  from any client on the session bus, and a whitelist is a smaller promise than
+  "Pango will not find a bug in this".
 
 * Requirements
 
@@ -251,10 +339,10 @@ sudo apt install build-essential cargo rustc pkg-config libgtk-4-dev \
                  libgtk4-layer-shell-dev guile-3.0-dev libwayland-dev
 
 ln -s packaging/debian debian
-dpkg-buildpackage -b -uc -us       # -> ../gna_0.4.1-1_amd64.deb
+dpkg-buildpackage -b -uc -us       # -> ../gna_0.5.0-1_amd64.deb
 rm debian
 
-sudo apt install ../gna_0.4.1-1_amd64.deb
+sudo apt install ../gna_0.5.0-1_amd64.deb
 #+end_src
 
 The package recommends =dbus-user-session=, because a notification daemon
@@ -327,8 +415,8 @@ source directory:
 #+begin_src sh
 topdir=$(mktemp -d)
 mkdir -p "$topdir/SOURCES"
-git archive --format=tar.gz --prefix=gna-0.4.1/ \
-    -o "$topdir/SOURCES/gna-0.4.1.tar.gz" HEAD
+git archive --format=tar.gz --prefix=gna-0.5.0/ \
+    -o "$topdir/SOURCES/gna-0.5.0.tar.gz" HEAD
 rpmbuild -bb --define "_topdir $topdir" packaging/opensuse/gna.spec
 #+end_src
 
@@ -444,6 +532,16 @@ Usage: gna [OPTIONS]
   --style-css FILE   Read extra stylesheet from FILE; beats the configured one
   -h, --help         Show this help
   -V, --version      Show the version
+
+Control the daemon that is already running (no display, no second daemon):
+
+  --dnd on|off|toggle  Set, clear or toggle do-not-disturb
+  --dismiss ID         Close one notification
+  --close-all          Close every notification
+  --restore            Show the newest notification in the corner again
+  --count              Print "total unread" for the running daemon
+  --list               Print the running daemon's notifications as JSON
+  --reload             Re-read the settings file in the running daemon
 #+end_src
 
 | Flag             | What it does                                  | Notes                                    |
@@ -453,12 +551,46 @@ Usage: gna [OPTIONS]
 | =--config PATH=  | Read this settings file                       | Also switches a running daemon to it     |
 | =--print-config= | Print the resolved settings and exit          | No display, no bus, no GTK               |
 | =--style-css FILE= | Append this stylesheet                      | Beats =#:style-css= in the file          |
+| =--dnd MODE=     | =on=, =off= or =toggle= do-not-disturb        | Asks the running daemon                  |
+| =--dismiss ID=   | Close one notification                        | The id a client received from =Notify=   |
+| =--close-all=    | Close every notification                      | Prints how many went                     |
+| =--restore=      | Show the newest notification again            | Prints its id; empty when there is nothing |
+| =--count=        | Print =total unread=                          | One line, for a bar module               |
+| =--list=         | Print the store as JSON                       | What =makoctl list -j= gives a script    |
+| =--reload=       | Re-read the settings file in the daemon       | The file watch does this on a save too   |
 | =-h=, =--help=   | The help text above                           |                                          |
-| =-V=, =--version= | =gna 0.4.1=                                  |                                          |
+| =-V=, =--version= | =gna 0.5.0=                                  |                                          |
 
-Exit codes: =0= on success; =2= on a usage error, and also for
-=--print-config= when the settings file raises (the defaults are printed and the
-reason goes to stderr, so a script can tell the two apart).
+Exit codes: =0= on success; =1= when a control command could not reach the
+daemon (it is not running, or the session's daemon is another program); =2= on
+a usage error, and also for =--print-config= when the settings file raises (the
+defaults are printed and the reason goes to stderr, so a script can tell the two
+apart).
+
+The control commands are thin clients of a D-Bus interface, so they work from
+anywhere in the session and never start a second daemon:
+
+#+begin_src sh
+gna --count                 # 12 3   (total, unread)
+gna --dnd toggle
+gna --list | jq '.[].summary'
+gna --dismiss 42
+gdbus call --session --dest org.freedesktop.Notifications \
+  --object-path /org/jointhefreeworld/gna/Control \
+  --method org.jointhefreeworld.gna.Control.GetNotifications
+#+end_src
+
+| Method               | Answers                                        |
+|----------------------+------------------------------------------------|
+| =Dismiss(u)=         | =b=: whether that notification existed         |
+| =DismissAll()=       | =u=: how many were closed                      |
+| =SetDnd(b)=          | =b=: the state afterwards                      |
+| =GetDnd()=           | =b=: whether do-not-disturb is on              |
+| =Count()=            | =(uu)=: total and unread                       |
+| =GetNotifications()= | =s=: the store as a JSON array                 |
+| =RestoreLast()=      | =u=: the id shown again, or =0=                |
+| =ToggleCentre()=     | nothing; opens or closes the centre            |
+| =Reload()=           | nothing; re-reads the settings file            |
 
 The application ID is =org.jointhefreeworld.gna=, and the layer surfaces use the
 namespaces =gna-notifications= (centre) and =gna-toasts= (corner) — handy for
@@ -500,7 +632,14 @@ The file imports the language and says what the daemon should look like:
  #:timeout 4000
  #:max-toasts 3
  #:max-history 100
- #:position 'bottom-left)
+ #:position 'bottom-left
+ #:rules (list (gna-rule #:app-name "discord"
+                        #:summary "*typing*"
+                        #:ignore? #t)
+              (gna-rule #:match-urgency 'critical
+                        #:sticky? #t)
+              (gna-rule #:app-name "Volume"
+                        #:timeout 1200)))
 #+end_src
 
 That is the whole vocabulary.  Every key is optional, and a file that says
@@ -526,6 +665,7 @@ nothing (=;; nothing yet=) is exactly today's defaults.
 | =#:max-history=      | =200=        | Notifications kept on disk, clamped to =1=–=1000=                            |
 | =#:ephemeral?=       | =#f=         | Keep history in memory only; =#t= also removes an existing history file       |
 | =#:position=         | ='top-right= | Corner of the toast stack with =wlr-layer-shell=: =top-right=, =top-left=, =bottom-right=, =bottom-left= |
+| =#:rules=            | ='()=        | A list of =(gna-rule …)= the daemon applies, in order, before storing        |
 
 The language is forgiving on purpose:
 
@@ -541,6 +681,79 @@ The language is forgiving on purpose:
   applies.  A typo costs you one setting, not your configuration.
 - A file that raises is an error: it is reported, =--print-config= falls back to
   the defaults, and a running daemon keeps the settings it already had.
+
+** Rules
+
+=#:rules= is a list of =(gna-rule …)= calls, applied in the order they are
+written.  Each rule has a filter half and a decision half:
+
+| Criterion                 | Matches                                                        |
+|---------------------------+----------------------------------------------------------------|
+| =#:app-name=              | The application name the client sent                            |
+| =#:desktop-entry=         | The desktop-entry hint (=org.example.Mail=)                     |
+| =#:summary=               | The summary line                                                |
+| =#:body=                  | The body                                                        |
+| =#:category=              | The category hint                                               |
+| =#:match-urgency=         | ='low=, ='normal=, ='critical=, or =0=–=2=                      |
+| =#:match-transient?=      | =#t=: only transient notices                                    |
+| =#:match-actionable?=     | =#t=: only notices that carry an action                          |
+
+| Decision                  | Does                                                           |
+|---------------------------+----------------------------------------------------------------|
+| =#:ignore?=               | Drop the notification: no toast, no card, no history entry       |
+| =#:timeout=               | Its lifetime in milliseconds, whatever the client asked          |
+| =#:sticky?=               | Never expire: the same as =#:timeout 0=, and it wins over it     |
+| =#:urgency=               | Replace the urgency (='low=, ='normal=, ='critical= or =0=–=2=)  |
+| =#:transient?=            | Make a notice transient: the corner only, never the history      |
+
+- *Text is a glob*, and case does not matter: =*build*= matches "The build
+  failed", =?= matches one character, and a pattern with no wildcard is an
+  exact match.  Gná carries no regular-expression engine; this is the difference
+  the comparison table above spells out.
+- *Every criterion a rule sets must match.*  A rule with no criterion matches
+  everything, which is how a file gives the daemon a default:
+  =(gna-rule #:timeout 3000)= gives every toast three seconds.
+- *Later rules see earlier decisions.*  When a rule changes a notification, the
+  rules after it match against the changed one, so a pair of rules can mean
+  "make every build notice critical, and every critical notice stick":
+
+#+begin_src scheme
+(gna! #:rules
+      (list (gna-rule #:app-name "Build" #:urgency 'critical)
+            (gna-rule #:match-urgency 'critical #:sticky? #t)))
+#+end_src
+
+A whole configuration, with the rules people actually write:
+
+#+begin_src scheme
+(gna! #:rules
+      (list
+       ;; Drop the notification spam nobody reads.
+       (gna-rule #:app-name "discord" #:summary "*typing*" #:ignore? #t)
+       ;; Volume and brightness OSDs: one at a time, replaced by tag, briefly.
+       (gna-rule #:app-name "Volume" #:timeout 1200)
+       ;; Critical notices stay until they are dismissed...
+       (gna-rule #:match-urgency 'critical #:sticky? #t)
+       ;; ...and everything else gets six seconds, not the ten a client sends.
+       (gna-rule #:timeout 6000)))
+#+end_src
+
+- *An ignored notification still gets an id.*  The protocol's =Notify= has to
+  answer with one; the id simply names nothing afterwards, exactly as it would
+  for a notification that has already expired.  No toast, no card, no history
+  entry, and no signal.
+- *Rules are not retroactive.*  Saving a file that ignores an application does
+  not empty the cards it already left; it stops the next one arriving.
+- *`--print-config` shows them*, one line per rule, so "which rule did that?" is
+  a question you can answer from a bug report:
+
+#+begin_src sh
+$ gna --print-config | grep -E 'rules|rule '
+rules: 3
+rule 1: app-name="discord" summary="*typing*" => ignore
+rule 2: app-name="Volume" => timeout 1200
+rule 3: match-urgency=critical => sticky
+#+end_src
 
 ** Stylesheets
 
@@ -586,6 +799,7 @@ override any of them:
 | =.gna-toast-stack=, =.gna-toast= | The corner stack (transparent) and one toast (the surface; also =.critical=) |
 | =.gna-toast-new= | A toast on the rebuild that added it, where the fade-in happens |
 | =.gna-toast-progress=, =.gna-toast-progress-fill= | Lifetime track and its fill |
+| =.gna-progress=, =.gna-progress-fill= | The client's own =value= progress bar |
 | =.gna-panel-empty=, =.gna-empty-badge=, =.gna-panel-empty-icon=, =.gna-panel-empty-title=, =.gna-panel-empty-hint= | The empty state |
 
 ** Precedence
@@ -624,7 +838,7 @@ needs no display:
 
 #+begin_src sh
 $ gna --print-config --config ./settings.scm
-gna 0.4.1 settings
+gna 0.5.0 settings
 config: ./settings.scm
 style-css: ./style.css
 foreground: #ebdbb2
@@ -643,6 +857,9 @@ max-history: 100
 persist: true
 history-file: /home/you/.local/state/gna/history.ini
 position: bottom-left
+rules: 2
+rule 1: app-name="discord" summary="*typing*" => ignore
+rule 2: match-urgency=critical => sticky
 #+end_src
 
 An ephemeral configuration prints =persist: false= and =history-file: -=.  A
@@ -733,8 +950,10 @@ A short tour, for the curious and for contributors:
 | =src/history.rs=                    | The on-disk format: escapes, atomic save, owner-only permissions      |
 | =src/guile.rs= (+ =guile/sys.rs=)   | The libguile boundary: one runtime, rooted values, exceptions caught before GTK |
 | =src/notifications.rs=              | D-Bus service, store, replacement, image hints and close reasons      |
+| =src/rules.rs=                      | The settings file's rules: globs, criteria, decisions, order          |
+| =src/control.rs=                    | The control interface: methods, their answers, the JSON a script reads |
 | =src/center.rs=                     | Grouping, search and filters, toast queue and timers, layer surfaces, CSS |
-| =scheme/gna/config.scm=             | The settings language: =(gna!=), =(gna-settings)=, =(gna-reset!)=     |
+| =scheme/gna/config.scm=             | The settings language: =(gna!=), =(gna-rule)=, =(gna-settings)=       |
 
 Two boundaries keep this honest.  *Scheme → Rust:* a settings file may only
 produce the shapes in =SchemeValue= (booleans, numbers, text, symbols, lists,
@@ -756,11 +975,12 @@ build that is not installed finds it through =GNA_SCHEME_DIR=, the executable's
 prefix, the checkout's =scheme/= directory in a debug build, or
 =/usr/share/guile/site/3.0= — in that order, and never the working directory.
 
-It exports three procedures:
+It exports four procedures:
 
 | Binding           | What it does                                                            |
 |-------------------+-------------------------------------------------------------------------|
 | =(gna! #:key …)=  | Describe the daemon; returns the settings alist                         |
+| =(gna-rule #:key …)= | Describe one rule for =#:rules=; returns the rule alist              |
 | =(gna-settings)=  | The alist the current file described, or ='()=                           |
 | =(gna-reset!)=    | Forget what a previous file said (the reader calls it before each read) |
 

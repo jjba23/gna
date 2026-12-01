@@ -20,6 +20,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 use crate::guile::{self, Guile, SchemeValue};
+use crate::rules::{Pattern, Rule, urgency, urgency_from_number};
 use crate::{Style, ToastPosition, VERSION};
 
 pub use crate::notifications::{DEFAULT_MAX_HISTORY, MAX_HISTORY_LIMIT};
@@ -57,6 +58,9 @@ pub struct Settings {
     pub persist: bool,
     /// Which corner the toast stack is anchored to.
     pub position: ToastPosition,
+    /// The rules a notification is measured against before it is stored, in
+    /// the order the file wrote them.
+    pub rules: Vec<Rule>,
     /// Values that were readable but unusable, and were therefore ignored.
     pub warnings: Vec<String>,
 }
@@ -72,6 +76,7 @@ impl Default for Settings {
             max_history: DEFAULT_MAX_HISTORY,
             persist: true,
             position: ToastPosition::default(),
+            rules: Vec::new(),
             warnings: Vec::new(),
         }
     }
@@ -171,6 +176,28 @@ impl Settings {
                         value,
                     ),
                 },
+                // Rules are a list of `gna-rule` alists; an entry that is not
+                // one is named and skipped, so one bad rule costs one rule.
+                "rules" => match value {
+                    SchemeValue::List(items) => {
+                        for (position, item) in items.iter().enumerate() {
+                            match item {
+                                SchemeValue::Alist(entries) => {
+                                    let (rule, warnings) = rule_from_alist(entries, position + 1);
+
+                                    settings.rules.push(rule);
+                                    settings.warnings.extend(warnings);
+                                }
+                                other => settings.warnings.push(format!(
+                                    "'rules' entry {} wants a rule from (gna-rule); ignoring {}",
+                                    position + 1,
+                                    render_value(other)
+                                )),
+                            }
+                        }
+                    }
+                    _ => settings.warn("rules", "a list of rules", value),
+                },
                 // A key this build does not know is the file's business, not an
                 // error: a newer configuration must still load.
                 _ => {}
@@ -222,11 +249,12 @@ impl Settings {
     }
 
     /// The settings as `--print-config` writes them: one key per line, in the
-    /// order a settings file would read them, with `-` for "unset".
+    /// order a settings file would read them, with `-` for "unset".  The rules
+    /// follow the settings: a count, then one line each, because "which rule
+    /// matched?" is the question a bug report has to answer.
     pub fn render(&self, config: &Path) -> String {
         let show = |value: &Option<String>| value.clone().unwrap_or_else(|| "-".to_owned());
-
-        format!(
+        let mut rendered = format!(
             "gna {VERSION} settings\n\
              config: {}\n\
              style-css: {}\n\
@@ -245,7 +273,8 @@ impl Settings {
              max-history: {}\n\
              persist: {}\n\
              history-file: {}\n\
-             position: {}\n",
+             position: {}\n\
+             rules: {}\n",
             config.display(),
             self.style_css
                 .as_ref()
@@ -271,7 +300,14 @@ impl Settings {
                 "-".to_owned()
             },
             self.position.name(),
-        )
+            self.rules.len(),
+        );
+
+        for (position, rule) in self.rules.iter().enumerate() {
+            rendered.push_str(&format!("rule {}: {}\n", position + 1, rule.describe()));
+        }
+
+        rendered
     }
 
     fn warn(&mut self, key: &str, expected: &str, value: &SchemeValue) {
@@ -285,6 +321,120 @@ impl Settings {
 fn text(value: &SchemeValue) -> Option<String> {
     match value {
         SchemeValue::Text(text) | SchemeValue::Symbol(text) => Some(text.clone()),
+        _ => None,
+    }
+}
+
+/// One `(gna-rule ...)` alist as a [`Rule`], with the warnings a value it could
+/// not use produced.  `position` is the rule's place in the file, so a warning
+/// names the rule a reader has to look at.
+fn rule_from_alist(entries: &[(String, SchemeValue)], position: usize) -> (Rule, Vec<String>) {
+    let mut rule = Rule::default();
+    let mut warnings = Vec::new();
+
+    for (key, value) in entries {
+        // `#f` is "unset", so a rule that names no criterion matches anything
+        // and a rule that names no decision changes nothing.
+        if *value == SchemeValue::Bool(false) {
+            continue;
+        }
+
+        match key.as_str() {
+            "app-name" => rule.app_name = pattern_from(key, value, position, &mut warnings),
+            "desktop-entry" => {
+                rule.desktop_entry = pattern_from(key, value, position, &mut warnings);
+            }
+            "summary" => rule.summary = pattern_from(key, value, position, &mut warnings),
+            "body" => rule.body = pattern_from(key, value, position, &mut warnings),
+            "category" => rule.category = pattern_from(key, value, position, &mut warnings),
+            "match-urgency" => match urgency_value(value) {
+                Some(urgency) => rule.match_urgency = Some(urgency),
+                None => warn_rule(
+                    key,
+                    value,
+                    position,
+                    "low, normal, critical or 0-2",
+                    &mut warnings,
+                ),
+            },
+            "match-transient?" => match flag(value) {
+                Some(flag) => rule.match_transient = Some(flag),
+                None => warn_rule(key, value, position, "#t or #f", &mut warnings),
+            },
+            "match-actionable?" => match flag(value) {
+                Some(flag) => rule.match_actionable = Some(flag),
+                None => warn_rule(key, value, position, "#t or #f", &mut warnings),
+            },
+            "ignore?" => match flag(value) {
+                Some(flag) => rule.ignore = flag,
+                None => warn_rule(key, value, position, "#t or #f", &mut warnings),
+            },
+            "sticky?" => match flag(value) {
+                Some(flag) => rule.sticky = flag,
+                None => warn_rule(key, value, position, "#t or #f", &mut warnings),
+            },
+            "timeout" => match integer(value) {
+                Some(timeout) => rule.timeout = Some(timeout.clamp(0, i64::from(i32::MAX)) as i32),
+                None => warn_rule(key, value, position, "milliseconds", &mut warnings),
+            },
+            "urgency" => match urgency_value(value) {
+                Some(urgency) => rule.set_urgency = Some(urgency),
+                None => warn_rule(
+                    key,
+                    value,
+                    position,
+                    "low, normal, critical or 0-2",
+                    &mut warnings,
+                ),
+            },
+            "transient?" => match flag(value) {
+                Some(transient) => rule.set_transient = Some(transient),
+                None => warn_rule(key, value, position, "#t or #f", &mut warnings),
+            },
+            // A key this build does not know is the file's business.
+            _ => {}
+        }
+    }
+
+    (rule, warnings)
+}
+
+fn pattern_from(
+    key: &str,
+    value: &SchemeValue,
+    position: usize,
+    warnings: &mut Vec<String>,
+) -> Option<Pattern> {
+    match text(value) {
+        Some(text) => Some(Pattern::new(&text)),
+        None => {
+            warn_rule(key, value, position, "text", warnings);
+
+            None
+        }
+    }
+}
+
+fn warn_rule(
+    key: &str,
+    value: &SchemeValue,
+    position: usize,
+    expected: &str,
+    warnings: &mut Vec<String>,
+) {
+    warnings.push(format!(
+        "'rules' entry {position}: '{key}' wants {expected}; ignoring {}",
+        render_value(value)
+    ));
+}
+
+fn urgency_value(value: &SchemeValue) -> Option<u8> {
+    match value {
+        SchemeValue::Symbol(text) | SchemeValue::Text(text) => urgency(text),
+        SchemeValue::Integer(number) => Some(urgency_from_number(*number)),
+        SchemeValue::Number(number) if number.is_finite() => {
+            Some(urgency_from_number(number.round() as i64))
+        }
         _ => None,
     }
 }
@@ -525,7 +675,101 @@ mod tests {
         assert_eq!(settings.max_history, DEFAULT_MAX_HISTORY);
         assert!(settings.persist);
         assert_eq!(settings.position, ToastPosition::TopRight);
+        assert!(settings.rules.is_empty());
         assert!(settings.warnings.is_empty());
+    }
+
+    #[test]
+    fn a_rule_is_read_and_keeps_the_order_of_the_file() {
+        let entries = vec![(
+            "rules".to_owned(),
+            SchemeValue::List(vec![
+                SchemeValue::Alist(vec![
+                    ("app-name".to_owned(), SchemeValue::Text("Build".to_owned())),
+                    ("summary".to_owned(), SchemeValue::Text("*fail*".to_owned())),
+                    ("ignore?".to_owned(), SchemeValue::Bool(true)),
+                ]),
+                SchemeValue::Alist(vec![
+                    (
+                        "match-urgency".to_owned(),
+                        SchemeValue::Symbol("critical".to_owned()),
+                    ),
+                    ("timeout".to_owned(), SchemeValue::Integer(0)),
+                    ("urgency".to_owned(), SchemeValue::Integer(2)),
+                    ("sticky?".to_owned(), SchemeValue::Bool(true)),
+                ]),
+            ]),
+        )];
+        let settings = Settings::from_alist(&entries);
+
+        assert!(settings.warnings.is_empty(), "{:?}", settings.warnings);
+        assert_eq!(settings.rules.len(), 2);
+        assert_eq!(
+            settings.rules[0]
+                .app_name
+                .as_ref()
+                .map(|pattern| pattern.source()),
+            Some("Build")
+        );
+        assert!(settings.rules[0].ignore);
+        assert_eq!(settings.rules[1].match_urgency, Some(2));
+        assert_eq!(settings.rules[1].timeout, Some(0));
+        assert_eq!(settings.rules[1].set_urgency, Some(2));
+        assert!(settings.rules[1].sticky);
+    }
+
+    #[test]
+    fn a_bad_rule_costs_one_value_and_not_the_rule() {
+        let entries = vec![(
+            "rules".to_owned(),
+            SchemeValue::List(vec![
+                SchemeValue::Alist(vec![
+                    ("app-name".to_owned(), SchemeValue::Integer(4)),
+                    ("ignore?".to_owned(), SchemeValue::Bool(true)),
+                ]),
+                SchemeValue::Text("not a rule".to_owned()),
+            ]),
+        )];
+        let settings = Settings::from_alist(&entries);
+
+        assert_eq!(settings.rules.len(), 1);
+        assert!(
+            settings.rules[0].ignore,
+            "the rest of the rule still applies"
+        );
+        assert!(settings.rules[0].app_name.is_none());
+        assert_eq!(settings.warnings.len(), 2);
+        assert!(settings.warnings[0].contains("'rules' entry 1"));
+        assert!(settings.warnings[0].contains("'app-name'"));
+        assert!(settings.warnings[1].contains("entry 2"));
+    }
+
+    #[test]
+    fn a_rule_list_this_language_cannot_read_is_a_warning() {
+        let settings = Settings::from_alist(&[(
+            "rules".to_owned(),
+            SchemeValue::Alist(vec![("app-name".to_owned(), SchemeValue::Integer(1))]),
+        )]);
+
+        assert!(settings.rules.is_empty());
+        assert_eq!(settings.warnings.len(), 1);
+        assert!(settings.warnings[0].contains("'rules'"));
+    }
+
+    #[test]
+    fn print_config_lists_each_rule() {
+        let settings = Settings {
+            rules: vec![crate::rules::Rule {
+                app_name: Some(crate::rules::Pattern::new("Build")),
+                ignore: true,
+                ..crate::rules::Rule::default()
+            }],
+            ..Settings::default()
+        };
+        let rendered = settings.render(Path::new("/tmp/settings.scm"));
+
+        assert!(rendered.contains("rules: 1\n"));
+        assert!(rendered.contains("rule 1: app-name=\"Build\" => ignore\n"));
     }
 
     #[test]

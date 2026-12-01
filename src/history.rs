@@ -66,6 +66,7 @@ pub fn encode(notifications: &[Notification], next_id: u32) -> String {
             "transient",
             &notification.transient.to_string(),
         );
+        field(&mut output, "resident", &notification.resident.to_string());
         field(&mut output, "read", &notification.read.to_string());
         field(
             &mut output,
@@ -77,6 +78,14 @@ pub fn encode(notifications: &[Notification], next_id: u32) -> String {
             "expire-timeout",
             &notification.expire_timeout.to_string(),
         );
+
+        if let Some(progress) = notification.progress {
+            field(&mut output, "progress", &progress.to_string());
+        }
+
+        if let Some(stack_tag) = &notification.stack_tag {
+            field(&mut output, "stack-tag", stack_tag);
+        }
 
         if let Some(desktop_entry) = &notification.desktop_entry {
             field(&mut output, "desktop-entry", desktop_entry);
@@ -159,9 +168,14 @@ pub fn parse(text: &str) -> Result<History, String> {
             "category" => notification.category = Some(unescape(value)),
             "urgency" => notification.urgency = value.parse().unwrap_or(1),
             "transient" => notification.transient = value == "true",
+            "resident" => notification.resident = value == "true",
             "read" => notification.read = value == "true",
             "timestamp" => notification.timestamp_us = value.parse().unwrap_or(0),
             "expire-timeout" => notification.expire_timeout = value.parse().unwrap_or(-1),
+            "progress" => {
+                notification.progress = value.parse().ok().map(|progress: u8| progress.min(100));
+            }
+            "stack-tag" => notification.stack_tag = Some(unescape(value)),
             "action" => {
                 let (id, label) = value.split_once('\t').unwrap_or((value, ""));
 
@@ -256,9 +270,12 @@ fn template() -> Notification {
         category: None,
         urgency: 1,
         transient: false,
+        resident: false,
         read: false,
         timestamp_us: 0,
         expire_timeout: -1,
+        progress: None,
+        stack_tag: None,
         actions: Vec::new(),
     }
 }
@@ -372,9 +389,12 @@ mod tests {
             category: Some("email".to_owned()),
             urgency: 1,
             transient: false,
+            resident: false,
             read: false,
             timestamp_us: 1_700_000_000_000_000,
             expire_timeout: 4_000,
+            progress: None,
+            stack_tag: None,
             actions: vec![Action {
                 id: "default".to_owned(),
                 label: "Open".to_owned(),

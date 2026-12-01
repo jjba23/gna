@@ -58,7 +58,15 @@ fn main() {
  #:max-toasts 2
  #:max-history 42
  #:ephemeral? #t
- #:position 'bottom-left)
+ #:position 'bottom-left
+ #:rules (list (gna-rule #:app-name "notify-send"
+                        #:summary "*build*"
+                        #:ignore? #t)
+              (gna-rule #:match-urgency 'critical
+                        #:sticky? #t)
+              (gna-rule #:app-name "Volume"
+                        #:timeout 1200
+                        #:transient? #t)))
 "##,
     );
     let full = settings::load(&config).expect("the configuration is read");
@@ -82,6 +90,29 @@ fn main() {
     assert!(!full.persist);
     assert_eq!(full.position, ToastPosition::BottomLeft);
     assert!(full.warnings.is_empty(), "{:?}", full.warnings);
+
+    // Rules arrive in the order the file wrote them, criteria and decisions
+    // both, and a rule that names no criterion matches everything.
+    assert_eq!(full.rules.len(), 3);
+    assert_eq!(
+        full.rules[0]
+            .app_name
+            .as_ref()
+            .map(|pattern| pattern.source()),
+        Some("notify-send")
+    );
+    assert_eq!(
+        full.rules[0]
+            .summary
+            .as_ref()
+            .map(|pattern| pattern.source()),
+        Some("*build*")
+    );
+    assert!(full.rules[0].ignore);
+    assert_eq!(full.rules[1].match_urgency, Some(2));
+    assert!(full.rules[1].sticky);
+    assert_eq!(full.rules[2].timeout, Some(1_200));
+    assert_eq!(full.rules[2].set_transient, Some(true));
 
     // `#:style-css` names a file beside the configuration, and its contents
     // are what the surfaces are painted with.
@@ -193,6 +224,10 @@ fn main() {
     assert!(printed.contains("persist: false\n"));
     assert!(printed.contains("history-file: -\n"));
     assert!(printed.contains("position: bottom-left\n"));
+    assert!(printed.contains("rules: 3\n"));
+    assert!(printed.contains("rule 1: app-name=\"notify-send\" summary=\"*build*\" => ignore\n"));
+    assert!(printed.contains("rule 2: match-urgency=critical => sticky\n"));
+    assert!(printed.contains("rule 3: app-name=\"Volume\" => timeout 1200, transient true\n"));
 
     let missing_run = Command::new(binary)
         .args(["--print-config", "--config"])

@@ -13,10 +13,12 @@ use gtk::prelude::*;
 use gtk4 as gtk;
 
 pub mod center;
+pub mod control;
 pub mod format;
 pub mod guile;
 pub mod history;
 pub mod notifications;
+pub mod rules;
 pub mod settings;
 
 pub use center::NotificationCenter;

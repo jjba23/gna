@@ -209,9 +209,19 @@ pub struct Notification {
     pub category: Option<String>,
     pub urgency: u8,
     pub transient: bool,
+    /// The protocol's `resident` hint: invoking an action leaves the record in
+    /// the history instead of closing it.
+    pub resident: bool,
     pub read: bool,
     pub timestamp_us: i64,
     pub expire_timeout: i32,
+    /// The `value` hint, 0–100: a client's own progress bar (a download, a
+    /// volume level), drawn under the card.
+    pub progress: Option<u8>,
+    /// The `x-dunst-stack-tag` hint (and its `x-canonical-private-synchronous`
+    /// spelling): a client that shows one notification at a time tags it, and a
+    /// newer tagged notice replaces the older one rather than stacking on it.
+    pub stack_tag: Option<String>,
     pub actions: Vec<Action>,
 }
 
@@ -271,8 +281,11 @@ pub struct NotificationRequest {
     pub category: Option<String>,
     pub urgency: u8,
     pub transient: bool,
+    pub resident: bool,
     pub timestamp_us: i64,
     pub expire_timeout: i32,
+    pub progress: Option<u8>,
+    pub stack_tag: Option<String>,
     pub actions: Vec<Action>,
 }
 
@@ -290,8 +303,11 @@ impl Default for NotificationRequest {
             category: None,
             urgency: 1,
             transient: false,
+            resident: false,
             timestamp_us: 0,
             expire_timeout: -1,
+            progress: None,
+            stack_tag: None,
             actions: Vec::new(),
         }
     }
@@ -324,9 +340,12 @@ impl Notification {
             category: request.category,
             urgency: request.urgency,
             transient: request.transient,
+            resident: request.resident,
             read: false,
             timestamp_us: request.timestamp_us,
             expire_timeout,
+            progress: request.progress,
+            stack_tag: request.stack_tag,
             actions: request.actions,
         }
     }
@@ -340,6 +359,18 @@ pub struct NotificationStore {
     next_id: u32,
     default_timeout: i32,
     max_history: usize,
+    /// The settings file's rules, applied to every request before it is stored.
+    rules: Vec<crate::rules::Rule>,
+}
+
+/// What `Notify` did.  A client is always answered with an id, even when a rule
+/// dropped the notification: the id simply names nothing afterwards, which is
+/// the same answer a client gets for a notification that already expired.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Posted {
+    pub id: u32,
+    pub stored: bool,
+    pub transient: bool,
 }
 
 impl Default for NotificationStore {
@@ -349,6 +380,7 @@ impl Default for NotificationStore {
             next_id: 0,
             default_timeout: DEFAULT_TIMEOUT_MS,
             max_history: DEFAULT_MAX_HISTORY,
+            rules: Vec::new(),
         }
     }
 }
@@ -366,6 +398,15 @@ impl NotificationStore {
 
     pub fn max_history(&self) -> usize {
         self.max_history
+    }
+
+    /// The rules every request is asked about before it is stored.
+    pub fn rules(&self) -> &[crate::rules::Rule] {
+        &self.rules
+    }
+
+    pub fn set_rules(&mut self, rules: Vec<crate::rules::Rule>) {
+        self.rules = rules;
     }
 
     /// Bound the store and answer how many oldest notifications were dropped.
@@ -451,21 +492,62 @@ impl NotificationStore {
     /// Add or replace a notification.  A non-zero `replaces_id` that names a
     /// stored notification updates it in place, keeping the existing id; a
     /// missing id creates a new notification.  This is the C `Notify` rule.
-    pub fn notify(&mut self, request: NotificationRequest) -> u32 {
-        let incoming = Notification::from_request(request.clone(), self.default_timeout);
+    ///
+    /// Two things can take a notification out of the store before it lands in
+    /// it: a rule that ignores it, and the client's own `stack_tag`, which
+    /// replaces the notice that carried the same tag instead of stacking on
+    /// it.
+    pub fn notify(&mut self, request: NotificationRequest) -> Posted {
+        let mut request = request;
+        let ignored = crate::rules::apply(&self.rules, &mut request);
+        let transient = request.transient;
 
-        if request.replaces_id != 0
+        if ignored {
+            self.next_id = self.next_id.wrapping_add(1).max(1);
+
+            return Posted {
+                id: self.next_id,
+                stored: false,
+                transient,
+            };
+        }
+
+        let replaces = if request.replaces_id != 0 {
+            request.replaces_id
+        } else {
+            request
+                .stack_tag
+                .as_deref()
+                .and_then(|tag| {
+                    self.notifications
+                        .iter()
+                        .find(|notification| {
+                            notification.app_name == request.app_name
+                                && notification.stack_tag.as_deref() == Some(tag)
+                        })
+                        .map(|notification| notification.id)
+                })
+                .unwrap_or(0)
+        };
+
+        let incoming = Notification::from_request(request, self.default_timeout);
+
+        if replaces != 0
             && let Some(index) = self
                 .notifications
                 .iter()
-                .position(|notification| notification.id == request.replaces_id)
+                .position(|notification| notification.id == replaces)
         {
             let id = self.notifications[index].id;
 
             self.notifications[index] = Notification { id, ..incoming };
             self.trim();
 
-            return id;
+            return Posted {
+                id,
+                stored: true,
+                transient,
+            };
         }
 
         self.next_id = self.next_id.wrapping_add(1).max(1);
@@ -476,7 +558,11 @@ impl NotificationStore {
         self.notifications.push(notification);
         self.trim();
 
-        id
+        Posted {
+            id,
+            stored: true,
+            transient,
+        }
     }
 
     pub fn remove(&mut self, id: u32) -> Option<Notification> {
@@ -611,6 +697,7 @@ struct ServiceState {
     event_listeners: Vec<(u64, Rc<EventListener>)>,
     connection: Option<gio::DBusConnection>,
     registration: Option<gio::RegistrationId>,
+    control: Option<gio::RegistrationId>,
     owner: Option<gio::OwnerId>,
     owner_acquired: bool,
 }
@@ -626,6 +713,7 @@ impl NotificationService {
             event_listeners: Vec::new(),
             connection: None,
             registration: None,
+            control: None,
             owner: None,
             owner_acquired: false,
         }));
@@ -692,7 +780,7 @@ impl NotificationService {
     }
 
     pub fn shutdown(&self) {
-        let (owner, connection, registration) = {
+        let (owner, connection, registration, control) = {
             let mut state = self.inner.borrow_mut();
 
             state.owner_acquired = false;
@@ -700,15 +788,20 @@ impl NotificationService {
                 state.owner.take(),
                 state.connection.take(),
                 state.registration.take(),
+                state.control.take(),
             )
         };
 
-        if let (Some(connection), Some(registration)) = (connection, registration)
-            && let Err(error) = connection.unregister_object(registration)
-        {
-            log_warn(&format!(
-                "could not unregister the notification object: {error}"
-            ));
+        if let Some(connection) = connection {
+            for (registration, what) in [(registration, "notification"), (control, "control")] {
+                let Some(registration) = registration else {
+                    continue;
+                };
+
+                if let Err(error) = connection.unregister_object(registration) {
+                    log_warn(&format!("could not unregister the {what} object: {error}"));
+                }
+            }
         }
 
         if let Some(owner) = owner {
@@ -735,6 +828,11 @@ impl NotificationService {
 
     pub fn snapshot(&self) -> Vec<Notification> {
         self.inner.borrow().store.snapshot().to_vec()
+    }
+
+    /// One notification, by id.
+    pub fn notification(&self, id: u32) -> Option<Notification> {
+        self.inner.borrow().store.get(id).cloned()
     }
 
     pub fn unread_count(&self) -> usize {
@@ -771,6 +869,61 @@ impl NotificationService {
         if dropped > 0 {
             self.changed();
         }
+    }
+
+    /// Put the settings file's rules behind the service.  They are asked about
+    /// every request from the moment they arrive; nothing already stored is
+    /// re-examined, because a rule is not a reason to forget a notification.
+    pub fn set_rules(&self, rules: Vec<crate::rules::Rule>) {
+        let changed = {
+            let mut state = self.inner.borrow_mut();
+
+            if state.store.rules() == rules.as_slice() {
+                false
+            } else {
+                state.store.set_rules(rules);
+
+                true
+            }
+        };
+
+        if changed {
+            self.changed();
+        }
+    }
+
+    /// The connection the D-Bus name lives on, once it is ours.
+    pub fn connection(&self) -> Option<gio::DBusConnection> {
+        self.inner.borrow().connection.clone()
+    }
+
+    /// Put the newest stored notification back in the corner.  A daemon whose
+    /// history never left the store cannot "restore" a dismissed record the way
+    /// `makoctl restore` does, so this is the useful half of that command: show
+    /// the newest notice again as a toast.  Answer the id, or zero when there is
+    /// nothing to show or do-not-disturb is on.
+    pub fn restore_last(&self) -> u32 {
+        let newest = self
+            .inner
+            .borrow()
+            .store
+            .snapshot()
+            .iter()
+            .filter(|notification| !notification.transient)
+            .max_by_key(|notification| (notification.timestamp_us, notification.id))
+            .map(|notification| notification.id);
+
+        let Some(id) = newest else {
+            return 0;
+        };
+
+        if self.has_dnd() {
+            return 0;
+        }
+
+        self.publish_event(NotificationEvent::Posted(id));
+
+        id
     }
 
     /// Put a history read from disk behind the service.  This is not a burst of
@@ -815,13 +968,18 @@ impl NotificationService {
     /// Store a notification and notify the bar.  DND suppresses interrupts,
     /// not storage: the count and the centre still receive it.  A transient
     /// notice is nothing but an interrupt, so a suppressed one is closed here
-    /// instead of lingering in a store no surface can show.
+    /// instead of lingering in a store no surface can show.  A notification a
+    /// rule ignored is answered with an id and stored nowhere.
     pub fn post(&self, request: NotificationRequest) -> u32 {
-        let transient = request.transient;
-        let suppressed = transient && self.has_dnd();
-        let id = self.inner.borrow_mut().store.notify(request);
+        let posted = self.inner.borrow_mut().store.notify(request);
 
-        if suppressed {
+        if !posted.stored {
+            return posted.id;
+        }
+
+        let id = posted.id;
+
+        if posted.transient && self.has_dnd() {
             let removed = self.inner.borrow_mut().store.remove(id).is_some();
 
             if removed {
@@ -896,12 +1054,20 @@ impl NotificationService {
         self.changed();
     }
 
+    /// Invoke one of a notification's actions.  A `resident` notification keeps
+    /// its record — that is what the hint promises — and only the toast that
+    /// showed it goes away.  Answer whether the notification was removed.
     pub fn invoke(&self, id: u32, action: Option<&str>) -> bool {
-        if self.inner.borrow().store.get(id).is_none() {
-            return false;
-        }
+        let resident = match self.inner.borrow().store.get(id) {
+            Some(notification) => notification.resident,
+            None => return false,
+        };
 
         self.emit_action(id, action.unwrap_or("default"));
+
+        if resident {
+            return false;
+        }
 
         self.close_with_reason(id, CLOSED_DISMISSED)
     }
@@ -1009,10 +1175,14 @@ impl NotificationService {
 
 impl Drop for ServiceState {
     fn drop(&mut self) {
-        if let (Some(connection), Some(registration)) =
-            (self.connection.take(), self.registration.take())
-        {
-            let _ = connection.unregister_object(registration);
+        if let Some(connection) = self.connection.take() {
+            if let Some(registration) = self.control.take() {
+                let _ = connection.unregister_object(registration);
+            }
+
+            if let Some(registration) = self.registration.take() {
+                let _ = connection.unregister_object(registration);
+            }
         }
 
         if let Some(owner) = self.owner.take() {
@@ -1061,10 +1231,17 @@ fn export_interface(inner: &Rc<RefCell<ServiceState>>, connection: gio::DBusConn
 
     match registration {
         Ok(registration) => {
+            let control = crate::control::export(
+                &NotificationService {
+                    inner: inner.clone(),
+                },
+                &connection,
+            );
             let mut state = inner.borrow_mut();
 
             state.connection = Some(connection);
             state.registration = Some(registration);
+            state.control = control;
         }
         Err(error) => {
             log_warn(&format!(
@@ -1214,11 +1391,55 @@ fn request_from(parameters: &glib::Variant) -> Option<NotificationRequest> {
                     request.transient = transient;
                 }
             }
+            "resident" => {
+                if let Some(resident) = value.get::<bool>() {
+                    request.resident = resident;
+                }
+            }
+            // The `value` hint is what draws a client's own progress bar.  A
+            // client that sends something outside 0–100 gets the nearest end of
+            // the scale rather than a bar that cannot be drawn.
+            "value" => {
+                request.progress = progress_hint(&value);
+            }
+            // Dunst's stack tag and its freedesktop alias: a notification that
+            // carries one replaces the previous notification with the same tag.
+            "x-dunst-stack-tag" | "x-canonical-private-synchronous" | "synchronous" => {
+                request.stack_tag = tag_hint(&value);
+            }
             _ => {}
         }
     }
 
     Some(request)
+}
+
+/// The `value` hint as a percentage.  Clients send it as a byte, a word or a
+/// signed integer depending on their language's bindings, so all three are read
+/// and everything is brought onto the 0–100 scale a bar can draw.
+fn progress_hint(value: &glib::Variant) -> Option<u8> {
+    let number = value
+        .get::<u32>()
+        .map(i64::from)
+        .or_else(|| value.get::<i32>().map(i64::from))
+        .or_else(|| value.get::<u8>().map(i64::from))
+        .or_else(|| value.get::<i64>())?;
+
+    Some(number.clamp(0, 100) as u8)
+}
+
+/// The stack-tag hints as the text a client meant.  `x-canonical-private-synchronous`
+/// is sent as a string by most clients and as a one-word integer by some.
+fn tag_hint(value: &glib::Variant) -> Option<String> {
+    if let Some(text) = value.get::<String>() {
+        return (!text.is_empty()).then_some(text);
+    }
+
+    let number = value
+        .get::<u32>()
+        .or_else(|| value.get::<i32>().map(|number| number.max(0) as u32))?;
+
+    Some(number.to_string())
 }
 
 fn log_info(message: &str) {
@@ -1238,6 +1459,12 @@ impl Default for NotificationService {
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
+
+    /// The tests care about the id a notification got, not about whether a rule
+    /// dropped it; `store_notify` keeps the old, shorter call.
+    fn store_notify(store: &mut NotificationStore, request: NotificationRequest) -> u32 {
+        store.notify(request).id
+    }
 
     use super::*;
 
@@ -1263,9 +1490,12 @@ mod tests {
             category: None,
             urgency: 1,
             transient: false,
+            resident: false,
             read: false,
             timestamp_us,
             expire_timeout: -1,
+            progress: None,
+            stack_tag: None,
             actions: Vec::new(),
         }
     }
@@ -1273,7 +1503,7 @@ mod tests {
     #[test]
     fn a_new_notification_is_unread_until_the_centre_reads_it() {
         let mut store = NotificationStore::new();
-        let id = store.notify(request("Mail", "One unread message", 1));
+        let id = store_notify(&mut store, request("Mail", "One unread message", 1));
 
         assert!(!store.get(id).expect("stored").read);
         assert_eq!(store.unread_count(), 1);
@@ -1281,7 +1511,7 @@ mod tests {
         assert!(!store.mark_read(id), "a read card does not change twice");
         assert_eq!(store.unread_count(), 0);
 
-        store.notify(request("Mail", "Another", 2));
+        store_notify(&mut store, request("Mail", "Another", 2));
         assert_eq!(store.mark_all_read(), 1);
         assert_eq!(store.unread_count(), 0);
     }
@@ -1289,13 +1519,16 @@ mod tests {
     #[test]
     fn replacing_a_notification_makes_it_unread_again() {
         let mut store = NotificationStore::new();
-        let id = store.notify(request("Mail", "First", 1));
+        let id = store_notify(&mut store, request("Mail", "First", 1));
 
         store.mark_read(id);
-        store.notify(NotificationRequest {
-            replaces_id: id,
-            ..request("Mail", "Updated", 2)
-        });
+        store_notify(
+            &mut store,
+            NotificationRequest {
+                replaces_id: id,
+                ..request("Mail", "Updated", 2)
+            },
+        );
 
         let stored = store.get(id).expect("still one notification");
 
@@ -1311,7 +1544,7 @@ mod tests {
         assert_eq!(store.set_max_history(2), 0);
 
         for (index, app) in ["A", "B", "C", "D"].into_iter().enumerate() {
-            store.notify(request(app, "hello", index as i64));
+            store_notify(&mut store, request(app, "hello", index as i64));
         }
 
         let apps: Vec<&str> = store
@@ -1334,13 +1567,16 @@ mod tests {
 
         store.set_max_history(2);
 
-        let transient = store.notify(NotificationRequest {
-            transient: true,
-            ..request("Toast", "A corner only", 2)
-        });
+        let transient = store_notify(
+            &mut store,
+            NotificationRequest {
+                transient: true,
+                ..request("Toast", "A corner only", 2)
+            },
+        );
 
         for (index, app) in ["A", "C", "D"].into_iter().enumerate() {
-            store.notify(request(app, "hello", 10 + index as i64));
+            store_notify(&mut store, request(app, "hello", 10 + index as i64));
         }
 
         let (history, next_id) = store.history();
@@ -1385,7 +1621,7 @@ mod tests {
         assert_eq!(store.len(), 2);
         assert_eq!(store.next_id(), 9);
 
-        let id = store.notify(request("New", "hello", 3));
+        let id = store_notify(&mut store, request("New", "hello", 3));
 
         assert_eq!(
             id, 10,
@@ -1490,6 +1726,160 @@ mod tests {
     fn clients_are_told_that_inline_images_render() {
         assert!(CAPABILITIES.contains(&"body-images"));
         assert!(CAPABILITIES.contains(&"persistence"));
+    }
+
+    fn parameters(hints: HashMap<String, glib::Variant>) -> glib::Variant {
+        (
+            "Build".to_owned(),
+            0u32,
+            String::new(),
+            "Deploy finished".to_owned(),
+            "All six distributions passed.".to_owned(),
+            Vec::<String>::new(),
+            hints,
+            5_000i32,
+        )
+            .to_variant()
+    }
+
+    #[test]
+    fn the_value_resident_and_stack_tag_hints_are_read() {
+        let hints = HashMap::from([
+            ("value".to_owned(), 42u32.to_variant()),
+            ("resident".to_owned(), true.to_variant()),
+            (
+                "x-dunst-stack-tag".to_owned(),
+                "volume".to_owned().to_variant(),
+            ),
+        ]);
+        let request = request_from(&parameters(hints)).expect("the parameters match the protocol");
+
+        assert_eq!(request.progress, Some(42));
+        assert!(request.resident);
+        assert_eq!(request.stack_tag.as_deref(), Some("volume"));
+
+        // The freedesktop alias is read the same way, an out-of-range value is
+        // clamped, and a tag a client sends as a number still names a tag.
+        let request = request_from(&parameters(HashMap::from([
+            ("value".to_owned(), 250i64.to_variant()),
+            (
+                "x-canonical-private-synchronous".to_owned(),
+                7i32.to_variant(),
+            ),
+        ])))
+        .expect("the parameters match the protocol");
+
+        assert_eq!(request.progress, Some(100));
+        assert_eq!(request.stack_tag.as_deref(), Some("7"));
+    }
+
+    #[test]
+    fn an_ignoring_rule_answers_with_an_id_but_stores_nothing() {
+        let mut store = NotificationStore::new();
+
+        store.set_rules(vec![crate::rules::Rule {
+            app_name: Some(crate::rules::Pattern::new("spam*")),
+            ignore: true,
+            ..crate::rules::Rule::default()
+        }]);
+
+        let posted = store.notify(request("Spammer", "buy something", 1));
+
+        assert!(!posted.stored);
+        assert!(posted.id > 0);
+        assert!(store.get(posted.id).is_none());
+
+        let posted = store.notify(request("Mail", "a real one", 2));
+
+        assert!(posted.stored);
+        assert!(store.get(posted.id).is_some());
+    }
+
+    #[test]
+    fn a_rule_can_rewrite_the_timeout_and_the_urgency() {
+        let mut store = NotificationStore::new();
+
+        store.set_rules(vec![crate::rules::Rule {
+            match_urgency: Some(1),
+            timeout: Some(1_500),
+            set_urgency: Some(2),
+            ..crate::rules::Rule::default()
+        }]);
+
+        let posted = store.notify(request("Build", "failed", 1));
+        let stored = store.get(posted.id).expect("stored");
+
+        assert_eq!(stored.expire_timeout, 1_500);
+        assert_eq!(stored.urgency, 2);
+    }
+
+    #[test]
+    fn a_stack_tag_replaces_the_previous_notice_with_the_same_tag() {
+        let mut store = NotificationStore::new();
+        let tagged = |summary: &str, timestamp| NotificationRequest {
+            stack_tag: Some("volume".to_owned()),
+            ..request("Volume", summary, timestamp)
+        };
+        let first = store.notify(tagged("level 1", 1));
+
+        assert!(first.stored);
+
+        let second = store.notify(tagged("level 2", 2));
+
+        assert_eq!(
+            second.id, first.id,
+            "the tagged notice replaces the old one"
+        );
+        assert_eq!(store.len(), 1);
+        assert_eq!(store.get(second.id).expect("stored").summary, "level 2");
+
+        // Another application's tag is its own notice.
+        let other = store.notify(NotificationRequest {
+            stack_tag: Some("volume".to_owned()),
+            ..request("Mixer", "muted", 3)
+        });
+
+        assert_ne!(other.id, first.id);
+        assert_eq!(store.len(), 2);
+    }
+
+    #[test]
+    fn a_resident_notification_is_kept_when_an_action_runs() {
+        let service = NotificationService::new();
+        let id = service.post(NotificationRequest {
+            resident: true,
+            ..request("Mail", "reply?", 1)
+        });
+
+        assert!(service.notification(id).expect("stored").resident);
+        assert!(!service.invoke(id, Some("default")));
+        assert!(service.notification(id).is_some());
+
+        let id = service.post(request("Mail", "ordinary", 2));
+
+        assert!(service.invoke(id, Some("default")));
+        assert!(service.notification(id).is_none());
+    }
+
+    #[test]
+    fn an_ignored_notification_posts_no_event() {
+        let service = NotificationService::new();
+
+        service.set_rules(vec![crate::rules::Rule {
+            app_name: Some(crate::rules::Pattern::new("spam*")),
+            ignore: true,
+            ..crate::rules::Rule::default()
+        }]);
+
+        let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let seen = events.clone();
+
+        let _subscription = service.on_event(move |event| seen.borrow_mut().push(event));
+
+        let id = service.post(request("Spammer", "buy", 1));
+
+        assert!(service.notification(id).is_none());
+        assert!(events.borrow().is_empty(), "a dropped notice is no event");
     }
 
     #[test]
