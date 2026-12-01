@@ -26,7 +26,7 @@ license="MIT"
 homepage="https://github.com/jjba23/gna"
 changelog="https://raw.githubusercontent.com/jjba23/gna/trunk/NEWS.org"
 distfiles="${homepage}/archive/refs/tags/v${version}.tar.gz"
-checksum=e53863a67d9b5fae515f6f067100e54b6877c3ccd0dcbe37dff3559058861044
+checksum=bbac68bca04805a59a42d86bea394b058c3883f3589ccda88c0d44724b00c6a8
 
 do_install() {
 	# scripts/install.sh stages the binary, the (gna config) settings
