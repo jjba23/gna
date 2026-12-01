@@ -14,7 +14,7 @@
 # `./xbps-src pkg gna`.  The checksum below is GitHub's immutable tag archive
 # for the version above, which is what `xgensum -i gna` reads.
 pkgname=gna
-version=0.7.0
+version=0.7.1
 revision=1
 build_style=cargo
 hostmakedepends="pkg-config"

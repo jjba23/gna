@@ -1,3 +1,11 @@
+gna (0.7.1-1) unstable; urgency=medium
+
+  * `#:sound "~/coin.wav"` now expands the home directory, which is what the manual
+  has shown since 0.7.0 and what a settings file means by it; a `~` anywhere else
+  stays a character in a file name.
+
+ -- Josep Bigorra <jjbigorra@gmail.com>  Tue, 01 Dec 2026 11:39:40 +0100
+
 gna (0.7.0-1) unstable; urgency=medium
 
   * Notification sounds, off by default, silent for low urgency, and never more
