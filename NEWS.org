@@ -4,6 +4,57 @@
 All notable changes to Gná. Changes are listed per release, and within each
 release under what was added, changed or verified.
 
+** v0.8.0 (2026-12-01)
+
+*** Added
+
+- *HUDs: the square card macOS draws when brightness or volume moves.*  An
+  icon, a level and a name in a rounded square that fades in and takes itself
+  away.  A keybinding asks for one with =gna --hud brightness 40=,
+  =gna --hud volume 65 AirPods=, =gna --hud microphone mute= or
+  =gna --hud backlight 20=; the kinds Gná knows are brightness, volume,
+  microphone, backlight and dnd, and any other word becomes a generic card with
+  a monogram.  A script that already knows its own numbers calls =ShowHud= on
+  the control interface (=kind=, =level=, =detail=, =muted=) and is answered
+  with whether a card was drawn.  The layout is the settings file's:
+  =#:hud-position= (the same six positions the corner takes), =#:hud-size=
+  (148 px), =#:hud-timeout= (1400 ms) and =#:no-hud? #t= to turn every one of
+  them off.
+
+- *A HUD is not a notification.*  It is never stored, never counted as unread,
+  never suppressed by do-not-disturb and never plays a sound: the key you pressed
+  has already made its own.  It is feedback, so it is always drawn.
+
+- *The daemon uses the same card where a notification would be the wrong
+  shape.*  Turning do-not-disturb on or off now says which state the session
+  ended up in, wherever the toggle came from — the centre's button, a keybinding
+  on =gna --dnd toggle=, or a script calling =SetDnd= — and an explicit
+  =gna --reload= says whether the settings file was read or raised.
+
+*** Changed
+
+- *The three surfaces share their placement.*  Window creation, the connector
+  lookup that =#:output= asks for, the layer mapping and the edge anchors moved
+  out of the centre into =src/surface.rs=, so the corner, the centre and the HUD
+  sit on the same monitor, in the same layer, with the same margins.  The HUD is
+  the layer namespace =gna-hud=, beside =gna-notifications= and =gna-toasts=.
+- *The HUD can be styled like everything else.*  =.gna-hud=, =.gna-hud-value=,
+  =.gna-hud-bar=, =.gna-hud-label=, =.gna-hud-detail= and =.gna-hud.muted= are
+  part of the documented class set, and a user stylesheet wins over all of them.
+- =#:no-hud?= is a positive switch for the same reason =#:ephemeral?= is:
+  =#f= already means "unset" in the settings language, so a key called
+  =#:hud?= could never turn anything off.
+
+*** Verified
+
+- On a live niri session, on a private session bus so the running daemon and its
+  history were untouched: brightness at 40 %, volume at 65 % with an "AirPods"
+  detail, a muted microphone, a generic "Recording" card, the do-not-disturb card
+  in both states, the reload card, a level above 100 clamped to 100 %, and a
+  =#:hud-size 220 #:hud-position 'bottom-center= file drawn at that size in that
+  corner.  =#:no-hud? #t= made =gna --hud= answer "HUDs are off in this session"
+  and exit 1.
+
 ** v0.7.2 (2026-12-01)
 
 *** Fixed

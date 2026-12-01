@@ -1,3 +1,21 @@
+gna (0.8.0-1) unstable; urgency=medium
+
+  * HUDs: the small square card macOS draws when brightness or volume moves,
+  drawn by Gná itself with an icon, a level and a name, and gone after a
+  configurable timeout. A keybinding asks for one with `gna --hud brightness 40`,
+  `gna --hud volume 65 AirPods` or `gna --hud microphone mute`; a script that
+  already knows its own numbers calls ShowHud on the control interface. Kinds
+  are brightness, volume, microphone, backlight and dnd, and any other word is a
+  generic card of its own. #:hud-position, #:hud-size, #:hud-timeout and
+  #:no-hud? configure it. A HUD is not a notification: it is never stored, never
+  counted as unread, never suppressed by do-not-disturb and never plays a sound.
+  The daemon now answers a do-not-disturb change with one (wherever the toggle
+  came from) and an explicit reload with whether the settings file was read or
+  raised. The three surfaces share their placement through src/surface.rs, and
+  the HUD is the layer namespace gna-hud.
+
+ -- Josep Bigorra <jjbigorra@gmail.com>  Tue, 01 Dec 2026 17:44:37 +0100
+
 gna (0.7.2-1) unstable; urgency=medium
 
   * A package build's test no longer asserts the path a sound resolves to on the machine it runs on: a development build looks for its own assets/sounds before the system directories, and the test accepts any existing chime.wav.

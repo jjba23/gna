@@ -16,7 +16,7 @@
 #
 
 Name:           gna
-Version:        0.7.2
+Version:        0.8.0
 Release:        0
 Summary:        Notification daemon and centre in Rust, GTK4 and GNU Guile Scheme
 License:        MIT
@@ -93,6 +93,14 @@ scripts/install.sh --prefix /usr --destdir %{buildroot} --no-build
 %{_datadir}/guile/site/3.0/gna
 
 %changelog
+* Tue Dec 01 2026 Josep Bigorra <jjbigorra@gmail.com> - 0.8.0
+- HUDs: the small square card macOS draws when brightness or volume moves, drawn
+  by Gna itself with an icon, a level and a name. `gna --hud brightness 40`,
+  `gna --hud volume 65 AirPods`, `gna --hud microphone mute` or ShowHud on the
+  control interface ask for one; #:hud-position, #:hud-size, #:hud-timeout and
+  #:no-hud? configure it. A HUD is not a notification: it is never stored, never
+  suppressed by do-not-disturb and never plays a sound. The daemon answers a
+  do-not-disturb change and an explicit reload with one as well.
 * Tue Dec 01 2026 Josep Bigorra <jjbigorra@gmail.com> - 0.7.2
 - A package build's test no longer asserts the path a sound resolves to on the machine it runs on: a development build looks for its own assets/sounds before the system directories, and the test accepts any existing chime.wav.
 * Tue Dec 01 2026 Josep Bigorra <jjbigorra@gmail.com> - 0.7.1
