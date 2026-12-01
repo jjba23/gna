@@ -39,7 +39,7 @@ source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 # GitHub's tag archive is immutable and is what makepkg downloads.  This is
 # that archive for the tag above: run `updpkgsums' here and commit the result
 # if the recipe is ever pointed at a different tag.
-sha256sums=('64eb95579b1f22c7b038b2137a516e5ed1d27d86115a50b463e6bb36b2da7ba0')
+sha256sums=('94a7c3124077a7ffbae94a2a9991ab69e1fdd1dc97f80078eaa7f385a4c54a27')
 
 build() {
   cd "$srcdir/$pkgname-$pkgver"
