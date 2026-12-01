@@ -4,6 +4,52 @@
 All notable changes to Gná. Changes are listed per release, and within each
 release under what was added, changed or verified.
 
+** v0.4.1 (2026-12-01)
+
+*** Fixed
+
+- *A toast is a surface of its own.*  The configured =#:background=,
+  =#:opacity=, =#:border-color= and =#:radius= now paint each toast, exactly as
+  they paint the centre.  Before, only the toast *stack* carried the surface
+  colour and the stack was made transparent so the cards would not be doubled:
+  the cards were left with a six-percent wash, so the desktop showed through
+  them and every notification read as a faint rectangle rather than a surface.
+
+- *No more hard rectangles around the corners.*  Three things painted square
+  edges behind the rounded ones.  The toast's drop shadow was clipped by the
+  layer surface, which is exactly the size of its cards, leaving a rectangular
+  band of shadow at the surface edge; it is gone, and a border and an inset
+  top highlight carry the edge instead.  The window node now clears the
+  theme's own options -- =background=, =.background=, =.csd=, =.solid-csd= and
+  the =decoration= child -- so a theme's window fill or client-side shadow
+  cannot outline the transparent corners of a layer surface.  And the unread
+  and critical edges are inset shadows rather than a wider left border, which
+  GTK draws straight through a rounded corner.
+
+- *=#:radius= reaches the whole window.*  Cards, icon tiles, the search field
+  and the header buttons take their radius from the setting (a little smaller
+  at each step) instead of being pinned at 10 or 12 pixels, so a square
+  setting squares the window and a round one rounds all of it.
+
+- *Only a new toast fades in.*  Rebuilding the stack re-added the fade to every
+  card, so the toasts that were already in the corner blinked whenever one
+  arrived or expired.  The entrance animation now belongs to the one rebuild
+  that added a toast (class =.gna-toast-new=).
+
+- *A stylesheet of your own really does win.*  The generated surfaces use plain
+  class selectors and are written before the user's sheet, so a =.gna-panel= or
+  =.gna-toast= rule of your own overrides the palette instead of losing to an
+  id-qualified selector it could never beat.  The fill is also exported as
+  =@gna_surface=, the background with =#:opacity= already folded in.
+
+*** Verified
+
+- On a wlroots-style session (niri, GTK 4.24, fractional scale 1.2) with
+  =#:opacity 0.7= over an =rgba()= background: toasts and the centre paint
+  their surfaces, every corner is rounded, the layer surface is exactly the
+  cards, and a user stylesheet that repaints =.gna-toast= wins.  No stylesheet
+  parse errors are reported for the generated sheet.
+
 ** v0.4.0 (2026-11-30)
 
 *** Added

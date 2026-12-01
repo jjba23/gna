@@ -104,14 +104,30 @@ pub fn widget_id(name: &str) -> String {
     format!("gna-{name}")
 }
 
+/// The colour a surface is filled with: `#:background`, with `#:opacity`
+/// folded into its alpha, as the GTK colour expression a rule can carry.
+pub fn surface_fill(style: &Style) -> String {
+    let background = palette(style).1;
+    let opacity = style.opacity.clamp(0.0, 1.0);
+
+    if opacity < 1.0 {
+        format!("alpha({background}, {opacity:.3})")
+    } else {
+        background.to_owned()
+    }
+}
+
 /// The palette every generated rule and the hand-written sheet share, as the
-/// four names GTK resolves while parsing a stylesheet.
+/// names GTK resolves while parsing a stylesheet.  `gna_surface` is the one a
+/// stylesheet should paint with: it already carries `#:opacity`.
 pub fn css_tokens(style: &Style) -> String {
     let (foreground, background, accent, border) = palette(style);
+    let surface = surface_fill(style);
 
     format!(
         "@define-color gna_fg {foreground};\n\
          @define-color gna_bg {background};\n\
+         @define-color gna_surface {surface};\n\
          @define-color gna_accent {accent};\n\
          @define-color gna_border {border};\n"
     )
@@ -129,63 +145,93 @@ fn palette(style: &Style) -> (&str, &str, &str, &str) {
     (foreground, background, accent, border)
 }
 
-/// The generated rules for one surface, without the named colours: the centre
-/// assembles its whole sheet once so a user stylesheet can come last.
-pub(crate) fn css_rules(
-    widget_id: &str,
-    style: &Style,
-    root_class: &str,
-    extra: Option<&str>,
-) -> String {
-    let (foreground, background, accent, border) = palette(style);
+/// The rules that keep a window itself invisible.
+///
+/// Every visible edge belongs to a rounded surface inside the window, so a
+/// window that painted a fill of its own would show as a hard rectangle behind
+/// the corners -- and the theme's window shadow, drawn around the whole
+/// geometry, would show as a band around them.  The layer surface is the
+/// window: whatever it paints is the shape a compositor blurs.
+pub(crate) fn css_window_rules(widget_id: &str) -> String {
+    format!(
+        "window#{widget_id},\n\
+         window#{widget_id}.background,\n\
+         window#{widget_id}.csd,\n\
+         window#{widget_id}.solid-csd,\n\
+         window#{widget_id} > decoration {{\n\
+           background-color: transparent;\n\
+           background-image: none;\n\
+           border: none;\n\
+           box-shadow: none;\n\
+           outline: none;\n\
+         }}\n"
+    )
+}
+
+/// The radii the surfaces are drawn with, each derived from `#:radius` so a
+/// square setting squares the whole window and a round one rounds it.  Written
+/// once per sheet: the same values apply to both surfaces.
+pub(crate) fn css_radius_rules(style: &Style) -> String {
     let radius = style.radius.max(0);
+    // A card sits inside its surface, a control inside a card: each step is a
+    // little smaller, and a square setting keeps none of them rounded.
+    let card = (radius - 2).max(0);
+    let control = (radius - 4).clamp(0, 10);
+
+    format!(
+        ".gna-card {{ border-radius: {card}px; }}\n\
+         .gna-icon-tile {{ border-radius: {control}px; }}\n\
+         .gna-search,\n\
+         .gna-panel-button {{ border-radius: {control}px; }}\n"
+    )
+}
+
+/// The rule that paints one rounded surface: the fill (with `#:opacity` already
+/// folded in), the accent wash over it, the border and the corner radius.
+///
+/// The selector is the surface's own class and nothing more, so a stylesheet
+/// the user appends -- which comes later in the sheet -- can override any of
+/// it.  A surface is what is on screen: the window and, for the corner, the
+/// stack around the cards stay transparent.
+pub(crate) fn css_surface_rules(style: &Style, surface_class: &str, extra: Option<&str>) -> String {
+    let (foreground, _, accent, border) = palette(style);
+    let radius = style.radius.max(0);
+    let fill = surface_fill(style);
     let font = style
         .font
         .as_deref()
-        .map(|font| format!("font-family: \"{font}\";"))
+        .map(|font| format!("font-family: \"{font}\";\n"))
         .unwrap_or_default();
     let font_size = style
         .font_size
         .as_deref()
-        .map(|size| format!("font-size: {size};"))
+        .map(|size| format!("font-size: {size};\n"))
         .unwrap_or_default();
     let extra = extra.unwrap_or("");
 
-    // An opacity below one is the surface's own translucency, so it is applied
-    // to the card's colour: a compositor blurs a layer surface's whole
-    // geometry, and a see-through window would blur the wrong rectangle.
-    let opacity = style.opacity.clamp(0.0, 1.0);
-    let fill = if opacity < 1.0 {
-        format!("background-color: alpha({background}, {opacity:.3});")
-    } else {
-        format!("background-color: {background};")
-    };
-
     format!(
-        "window#{widget_id} {{ background-color: transparent; }}\n\
-         window#{widget_id} .{root_class} {{\n\
+        ".{surface_class} {{\n\
            color: {foreground};\n\
-           {fill}\n\
-           background-image: linear-gradient(155deg, alpha({accent}, 0.09), alpha({accent}, 0.0) 46%);\n\
+           background-color: {fill};\n\
+           background-image: linear-gradient(155deg, alpha({accent}, 0.10), alpha({accent}, 0.0) 52%);\n\
            border: 1px solid {border};\n\
            border-radius: {radius}px;\n\
-           {font}\n\
-           {font_size}\n\
+           box-shadow: inset 0 1px 0 alpha({foreground}, 0.05);\n\
+           {font}\
+           {font_size}\
          }}\n\
-         .gna-panel-button {{ padding: 4px; min-width: 24px; min-height: 24px;\n\
-           border: none; border-radius: 8px; background: transparent; box-shadow: none; }}\n\
-         .gna-panel-button:hover {{ background: alpha({accent}, 0.18); }}\n\
-         .gna-panel-button:checked {{ background: alpha({accent}, 0.28); }}\n\
          {extra}\n"
     )
 }
 
 /// The generated stylesheet for one Gná surface.
-pub fn css(widget_id: &str, style: &Style, root_class: &str, extra: Option<&str>) -> String {
+pub fn css(widget_id: &str, style: &Style, surface_class: &str, extra: Option<&str>) -> String {
     format!(
-        "{}{}",
+        "{}{}{}{}",
         css_tokens(style),
-        css_rules(widget_id, style, root_class, extra)
+        css_window_rules(widget_id),
+        css_radius_rules(style),
+        css_surface_rules(style, surface_class, extra)
     )
 }
 
@@ -226,11 +272,33 @@ mod tests {
     fn the_default_style_paints_the_same_colours() {
         let sheet = css("gna-notifications", &Style::default(), "gna-panel", None);
 
+        assert!(sheet.contains(".gna-panel {"));
         assert!(sheet.contains("background-color: #181b22;"));
         assert!(sheet.contains("border-radius: 14px;"));
-        assert!(sheet.contains("window#gna-notifications .gna-panel"));
         assert!(sheet.contains("@define-color gna_accent #7aa2f7;"));
-        assert!(sheet.contains("linear-gradient(155deg, alpha(#7aa2f7, 0.09)"));
+        assert!(sheet.contains("@define-color gna_surface #181b22;"));
+        assert!(sheet.contains("linear-gradient(155deg, alpha(#7aa2f7, 0.10)"));
+    }
+
+    #[test]
+    fn the_window_never_paints_a_rectangle_of_its_own() {
+        let sheet = css("gna-toasts", &Style::default(), "gna-toast", None);
+
+        // The theme's window fill, its client-side decoration and its shadow
+        // are all part of the window geometry: any of them would outline the
+        // transparent corners of the surface with a hard rectangle.
+        for selector in [
+            "window#gna-toasts,",
+            "window#gna-toasts.background,",
+            "window#gna-toasts.csd,",
+            "window#gna-toasts.solid-csd,",
+            "window#gna-toasts > decoration {",
+        ] {
+            assert!(sheet.contains(selector), "missing {selector}");
+        }
+
+        assert!(sheet.contains("background-color: transparent;"));
+        assert!(sheet.contains("box-shadow: none;"));
     }
 
     #[test]
@@ -241,6 +309,37 @@ mod tests {
         };
         let sheet = css("gna-panel", &style, "gna-panel", None);
 
-        assert!(sheet.contains("alpha(#181b22, 0.500)"));
+        assert!(sheet.contains("background-color: alpha(#181b22, 0.500);"));
+        assert!(sheet.contains("@define-color gna_surface alpha(#181b22, 0.500);"));
+    }
+
+    #[test]
+    fn the_radius_rounds_every_layer_of_the_window() {
+        let rounded = css(
+            "gna-panel",
+            &Style {
+                radius: 24,
+                ..Style::default()
+            },
+            "gna-panel",
+            None,
+        );
+
+        assert!(rounded.contains("border-radius: 24px;"));
+        assert!(rounded.contains(".gna-card { border-radius: 22px; }"));
+        assert!(rounded.contains(".gna-search,\n.gna-panel-button { border-radius: 10px; }"));
+
+        let square = css(
+            "gna-panel",
+            &Style {
+                radius: 0,
+                ..Style::default()
+            },
+            "gna-panel",
+            None,
+        );
+
+        assert!(square.contains("border-radius: 0px;"));
+        assert!(!square.contains("border-radius: 1"));
     }
 }

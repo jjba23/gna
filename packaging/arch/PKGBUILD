@@ -37,8 +37,8 @@ optdepends=(
 
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 # GitHub's tag archive is immutable and is what makepkg downloads.  This is
-# that archive for v0.4.0: run `updpkgsums' here and commit the result if the
-# recipe is ever pointed at a different tag.
+# that archive for the tag above: run `updpkgsums' here and commit the result
+# if the recipe is ever pointed at a different tag.
 sha256sums=('e53863a67d9b5fae515f6f067100e54b6877c3ccd0dcbe37dff3559058861044')
 
 build() {

@@ -11,7 +11,7 @@ in a corner you choose and opens a notification centre when you ask.  It reads
 its own Scheme configuration with libguile, so there is no settings file in
 someone else's format and no shell in the loop.
 
-[[./badges/license-mit.svg]] [[./badges/version-0.4.0.svg]] [[./badges/rust-1.92+.svg]] [[./badges/gtk-4.18.svg]] [[./badges/guile-3.0.svg]]
+[[./badges/license-mit.svg]] [[./badges/version-0.4.1.svg]] [[./badges/rust-1.92+.svg]] [[./badges/gtk-4.18.svg]] [[./badges/guile-3.0.svg]]
 [[./badges/platform-linux-wayland.svg]]
 
 Named for Gná, Frigg's messenger, who rides through air and water to carry word
@@ -251,10 +251,10 @@ sudo apt install build-essential cargo rustc pkg-config libgtk-4-dev \
                  libgtk4-layer-shell-dev guile-3.0-dev libwayland-dev
 
 ln -s packaging/debian debian
-dpkg-buildpackage -b -uc -us       # -> ../gna_0.4.0-1_amd64.deb
+dpkg-buildpackage -b -uc -us       # -> ../gna_0.4.1-1_amd64.deb
 rm debian
 
-sudo apt install ../gna_0.4.0-1_amd64.deb
+sudo apt install ../gna_0.4.1-1_amd64.deb
 #+end_src
 
 The package recommends =dbus-user-session=, because a notification daemon
@@ -327,8 +327,8 @@ source directory:
 #+begin_src sh
 topdir=$(mktemp -d)
 mkdir -p "$topdir/SOURCES"
-git archive --format=tar.gz --prefix=gna-0.4.0/ \
-    -o "$topdir/SOURCES/gna-0.4.0.tar.gz" HEAD
+git archive --format=tar.gz --prefix=gna-0.4.1/ \
+    -o "$topdir/SOURCES/gna-0.4.1.tar.gz" HEAD
 rpmbuild -bb --define "_topdir $topdir" packaging/opensuse/gna.spec
 #+end_src
 
@@ -454,7 +454,7 @@ Usage: gna [OPTIONS]
 | =--print-config= | Print the resolved settings and exit          | No display, no bus, no GTK               |
 | =--style-css FILE= | Append this stylesheet                      | Beats =#:style-css= in the file          |
 | =-h=, =--help=   | The help text above                           |                                          |
-| =-V=, =--version= | =gna 0.4.0=                                  |                                          |
+| =-V=, =--version= | =gna 0.4.1=                                  |                                          |
 
 Exit codes: =0= on success; =2= on a usage error, and also for
 =--print-config= when the settings file raises (the defaults are printed and the
@@ -512,11 +512,11 @@ nothing (=;; nothing yet=) is exactly today's defaults.
 |----------------------+--------------+------------------------------------------------------------------------------|
 | =#:style-css=        | unset        | Stylesheet to append to the generated one                                    |
 | =#:foreground=       | ="#f2f0eb"=  | Text colour of every surface                                                 |
-| =#:background=       | ="#181b22"=  | Surface colour of the centre and the toasts                                  |
+| =#:background=       | ="#181b22"=  | Surface colour of the centre and each toast                                  |
 | =#:accent=           | ="#7aa2f7"=  | Accent behind a pressed or hovered button                                    |
 | =#:border-color=     | unset        | Card border; =rgba(255, 255, 255, 0.10)= when unset                          |
-| =#:radius=           | =14=         | Corner radius in pixels                                                      |
-| =#:opacity=          | =1=          | =0=–=1=, folded into the surface colour                                      |
+| =#:radius=           | =14=         | Corner radius in pixels; cards, tiles and controls round with it             |
+| =#:opacity=          | =1=          | =0=–=1=, folded into the surface colour of the centre and each toast         |
 | =#:top-margin=       | =12=         | Gap between a top bar and the toast stack, in pixels                         |
 | =#:font=             | unset        | Font family                                                                  |
 | =#:font-size=        | unset        | Font size, e.g. ="10pt"=                                                     |
@@ -546,14 +546,22 @@ The language is forgiving on purpose:
 
 =#:style-css= is a path, and a relative path is relative to the settings file, so
 a configuration and its stylesheet travel together.  The stylesheet is appended
-to the one Gná generates, which is what a shell used to write for it.
+to the one Gná generates, which is what a shell used to write for it.  Your
+rules come last, so a class rule of your own beats the generated surface: a
+=.gna-panel= or =.gna-toast= block of yours wins over the one the palette wrote.
 
 #+begin_src css
 /* style.css — a little more air, and a quieter empty state */
 .gna-card        { padding: 14px 16px; }
 .gna-panel-title { letter-spacing: 0.3px; }
-.gna-toast-stack .gna-card { border-left: 2px solid #83a598; }
+.gna-toast       { border-color: alpha(@gna_accent, 0.5); }
 #+end_src
+
+The generated sheet names its colours, so a stylesheet can reuse the palette
+instead of repeating hex codes: =@gna_fg=, =@gna_bg=, =@gna_accent= and
+=@gna_border= are the settings as written, and =@gna_surface= is the fill a
+surface is painted with — =#:background= with =#:opacity= already folded into
+its alpha.
 
 The generated sheet already defines these classes, so you can restyle or
 override any of them:
@@ -575,7 +583,8 @@ override any of them:
 | =.gna-icon-tile=, =.gna-monogram= | Picture tile and the letter that stands in for a missing icon |
 | =.gna-unread-dot= | The dot beside an unread card's time |
 | =.gna-notification-action= | Action buttons; =.primary= is the default action |
-| =.gna-toast-stack=, =.gna-toast= | The corner stack and one toast (also =.critical=) |
+| =.gna-toast-stack=, =.gna-toast= | The corner stack (transparent) and one toast (the surface; also =.critical=) |
+| =.gna-toast-new= | A toast on the rebuild that added it, where the fade-in happens |
 | =.gna-toast-progress=, =.gna-toast-progress-fill= | Lifetime track and its fill |
 | =.gna-panel-empty=, =.gna-empty-badge=, =.gna-panel-empty-icon=, =.gna-panel-empty-title=, =.gna-panel-empty-hint= | The empty state |
 
@@ -615,7 +624,7 @@ needs no display:
 
 #+begin_src sh
 $ gna --print-config --config ./settings.scm
-gna 0.4.0 settings
+gna 0.4.1 settings
 config: ./settings.scm
 style-css: ./style.css
 foreground: #ebdbb2
@@ -804,8 +813,13 @@ deliberate, not an accident.  Live behaviour — a toast appearing, a save being
 reloaded — is checked by hand in a session, and those runs are recorded in
 =NEWS.org=.
 
-Releases are cut with =scripts/release.sh= (=check=, =set-version=, =verify=,
-=publish=), which keeps =Cargo.toml=, =default.nix= and the tag in agreement.
+Releases are cut with =maak release VERSION "NOTES"=, which writes the version
+into =Cargo.toml=, =Cargo.lock=, =default.nix=, =guix.scm= and the four
+distribution recipes, adds the notes to =NEWS.org=, the Debian changelog and the
+RPM =%changelog=, runs =maak check=, then commits, tags, pushes and opens the
+release on the forge.  =scripts/release.sh= (=check=, =set-version=, =verify=,
+=publish=) is the same ritual without the changelogs, and =maak version-check=
+answers whether the copies still agree.
 
 * License
 

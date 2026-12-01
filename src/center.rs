@@ -35,7 +35,9 @@ use crate::notifications::{
     Notification, NotificationEvent, NotificationEventSubscription, NotificationService,
 };
 use crate::settings::Settings;
-use crate::{ToastPosition, css_rules, css_tokens, widget_id};
+use crate::{
+    ToastPosition, css_radius_rules, css_surface_rules, css_tokens, css_window_rules, widget_id,
+};
 
 pub const PANEL_WIDTH: i32 = 404;
 pub const TOAST_WIDTH: i32 = 404;
@@ -377,6 +379,10 @@ struct State {
     toasts: ToastQueue,
     timers: HashMap<u32, ToastTimer>,
     progress: HashMap<u32, LifetimeBar>,
+    /// The toasts the corner drew on the last rebuild: one that was not there
+    /// before is the only one that fades in, so the stack does not blink as a
+    /// whole whenever a notice arrives or expires.
+    drawn: HashSet<u32>,
     collapsed: HashSet<String>,
     filter: Option<String>,
     query: String,
@@ -550,6 +556,7 @@ impl NotificationCenter {
             toasts: ToastQueue::default(),
             timers: HashMap::new(),
             progress: HashMap::new(),
+            drawn: HashSet::new(),
             collapsed: HashSet::new(),
             filter: None,
             query: String::new(),
@@ -1534,8 +1541,9 @@ impl NotificationCenter {
     }
 
     fn rebuild_toasts(&self) {
-        let (queue, stack, window, position, timers) = {
-            let state = self.inner.borrow();
+        let (queue, stack, window, position, timers, drawn) = {
+            let mut state = self.inner.borrow_mut();
+            let drawn = std::mem::take(&mut state.drawn);
 
             (
                 state.toasts.clone(),
@@ -1547,6 +1555,7 @@ impl NotificationCenter {
                     .iter()
                     .map(|(id, timer)| (*id, timer.fraction()))
                     .collect::<HashMap<u32, f64>>(),
+                drawn,
             )
         };
         let snapshot = self.inner.borrow().service.snapshot();
@@ -1590,9 +1599,20 @@ impl NotificationCenter {
                 self.inner.borrow_mut().progress.insert(*id, bar.clone());
             }
 
-            stack.append(&self.build_card(notification, true, bar.as_ref()));
+            let card = self.build_card(notification, true, bar.as_ref());
+
+            // Only a notice that was not in the corner before fades in: the
+            // stack is rebuilt as a whole on every change, and animating all
+            // of it made the toasts that stayed put blink each time one
+            // arrived or went.
+            if !drawn.contains(id) {
+                card.add_css_class("gna-toast-new");
+            }
+
+            stack.append(&card);
         }
 
+        self.inner.borrow_mut().drawn = known;
         window.set_visible(!ids.is_empty());
     }
 
@@ -1767,16 +1787,18 @@ impl NotificationCenter {
             return;
         };
 
+        // Tokens, then the stock rules, then what the settings decided, then
+        // the user's own stylesheet: each step can be overridden by the one
+        // after it.  The generated surfaces use plain class selectors for that
+        // reason -- an id-qualified selector would beat a user's `.gna-card`.
         let sheet = format!(
-            "{}\n{BASE_CSS}\n{}\n{}\n{}",
+            "{}\n{BASE_CSS}\n{}{}\n{}\n{}\n{}\n{}",
             css_tokens(style),
-            css_rules(&widget_id("notifications"), style, "gna-panel", None),
-            css_rules(
-                &widget_id("toasts"),
-                style,
-                "gna-toast-stack",
-                Some(TOAST_SURFACE_CSS)
-            ),
+            css_window_rules(&widget_id("notifications")),
+            css_window_rules(&widget_id("toasts")),
+            css_radius_rules(style),
+            css_surface_rules(style, "gna-panel", None),
+            css_surface_rules(style, "gna-toast", Some(TOAST_SURFACE_CSS)),
             style.css.as_deref().unwrap_or("")
         );
         let css = gtk::CssProvider::new();
@@ -2049,19 +2071,30 @@ fn empty_state(all_clear: bool) -> gtk::Box {
 }
 
 /// The toast surface is transparent: the cards are the surfaces, so the stack
-/// itself must not paint a second panel behind them.
+/// itself must not paint a second panel behind them.  It is the outer edge of
+/// the layer surface, and a fill here would be a rectangle around every card's
+/// rounded corners.
 const TOAST_SURFACE_CSS: &str = "
     window#gna-toasts .gna-toast-stack {
         background-color: transparent;
         background-image: none;
         border: none;
         box-shadow: none;
+        outline: none;
     }
 ";
 
 const BASE_CSS: &str = "
+    /* The window is a frame, not a surface: every visible edge belongs to a
+       rounded card inside it.  A window that painted a fill of its own would
+       show as a hard rectangle behind the corners, and the theme's window
+       shadow would show as a band around them. */
     window.gna-surface {
         background-color: transparent;
+        background-image: none;
+        border: none;
+        box-shadow: none;
+        outline: none;
     }
     .gna-panel {
         padding: 0;
@@ -2084,7 +2117,6 @@ const BASE_CSS: &str = "
         min-width: 26px;
         min-height: 26px;
         border: none;
-        border-radius: 8px;
         color: alpha(@gna_fg, 0.7);
         background: transparent;
         box-shadow: none;
@@ -2101,7 +2133,6 @@ const BASE_CSS: &str = "
     .gna-search {
         min-height: 36px;
         padding: 0 11px;
-        border-radius: 10px;
         border: 1px solid alpha(@gna_fg, 0.07);
         outline: none;
         box-shadow: none;
@@ -2208,7 +2239,6 @@ const BASE_CSS: &str = "
         background: alpha(@gna_fg, 0.10);
     }
     .gna-icon-tile {
-        border-radius: 10px;
         background: alpha(@gna_fg, 0.065);
         border: 1px solid alpha(@gna_fg, 0.05);
     }
@@ -2218,20 +2248,24 @@ const BASE_CSS: &str = "
     }
     .gna-card {
         padding: 11px 13px;
-        border-radius: 12px;
         background: alpha(@gna_fg, 0.045);
         border: 1px solid alpha(@gna_fg, 0.05);
         transition: background 150ms ease, border-color 150ms ease;
     }
-    .gna-notification:hover {
+    /* Only the centre's cards light up when hovered: a toast is a surface of
+       its own, and repainting its fill would undo the settings' colour. */
+    .gna-notification-groups .gna-card:hover {
         background: alpha(@gna_fg, 0.075);
         border-color: alpha(@gna_fg, 0.10);
     }
+    /* The unread and critical edges are inset shadows rather than a wider left
+       border: GTK draws a one-sided border straight through a rounded corner,
+       which is exactly the square patch this avoids. */
     .gna-notification.unread {
-        border-left: 2px solid alpha(@gna_accent, 0.65);
+        box-shadow: inset 2px 0 0 alpha(@gna_accent, 0.65);
     }
     .gna-notification.critical {
-        border-left: 3px solid #e5484d;
+        box-shadow: inset 3px 0 0 #e5484d;
     }
     .gna-notification.critical .gna-icon-tile {
         background: alpha(#e5484d, 0.16);
@@ -2323,20 +2357,28 @@ const BASE_CSS: &str = "
     }
     .gna-toast-stack {
         padding: 0;
+        border: none;
     }
+    /* A toast is a surface in its own right: the generated rule paints its
+       fill, border and radius, and the stack around it stays transparent so
+       the layer surface is exactly the cards a compositor blurs. */
     .gna-toast {
         padding: 12px 14px;
-        border-radius: 14px;
-        background: alpha(@gna_fg, 0.06);
-        border: 1px solid alpha(@gna_fg, 0.09);
-        box-shadow: 0 10px 30px alpha(black, 0.28);
+    }
+    /* Only a toast that has just arrived fades in; the class is added for one
+       rebuild and never again, so the ones already in the corner stay still. */
+    .gna-toast-new {
         animation: gna-toast-in 220ms ease-out;
     }
+    .gna-toast:hover {
+        border-color: alpha(@gna_fg, 0.18);
+        background-image: linear-gradient(155deg, alpha(@gna_fg, 0.05), alpha(@gna_fg, 0.0) 60%);
+    }
     .gna-toast.unread {
-        border-left: 3px solid @gna_accent;
+        box-shadow: inset 3px 0 0 @gna_accent;
     }
     .gna-toast.critical {
-        border-left: 3px solid #e5484d;
+        box-shadow: inset 3px 0 0 #e5484d;
     }
     .gna-toast .gna-card-close {
         color: alpha(@gna_fg, 0.75);
