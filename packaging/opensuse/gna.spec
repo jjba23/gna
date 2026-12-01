@@ -16,7 +16,7 @@
 #
 
 Name:           gna
-Version:        0.4.1
+Version:        0.5.0
 Release:        0
 Summary:        Notification daemon and centre in Rust, GTK4 and GNU Guile Scheme
 License:        MIT
@@ -93,6 +93,14 @@ scripts/install.sh --prefix /usr --destdir %{buildroot} --no-build
 %{_datadir}/guile/site/3.0/gna
 
 %changelog
+* Tue Dec 01 2026 Josep Bigorra <jjbigorra@gmail.com> - 0.5.0
+- Rules a settings file writes: criteria on application, desktop entry, summary,
+  body, category, urgency, transience and actionability, with shell-style globs,
+  deciding to ignore, re-time, stick, re-urge or make transient; a control
+  interface and CLI (--count, --list, --dnd, --dismiss, --close-all, --restore,
+  --reload) in the shape dunstctl and makoctl have; the resident, value and
+  x-dunst-stack-tag hints; and toast mouse buttons. The README now compares Gnа
+  with mako and dunst honestly, including what they do that it does not.
 * Tue Dec 01 2026 Josep Bigorra <jjbigorra@gmail.com> - 0.4.1
 - Paint each toast with the configured surface, so #:background, #:opacity,
   #:border-color and #:radius reach the corner as well as the centre; round

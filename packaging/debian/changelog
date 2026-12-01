@@ -1,3 +1,15 @@
+gna (0.5.0-1) unstable; urgency=medium
+
+  * Rules a settings file writes: criteria on application, desktop entry, summary,
+  body, category, urgency, transience and actionability, with shell-style globs,
+  deciding to ignore, re-time, stick, re-urge or make transient; a control
+  interface and CLI (--count, --list, --dnd, --dismiss, --close-all, --restore,
+  --reload) in the shape dunstctl and makoctl have; the resident, value and
+  x-dunst-stack-tag hints; and toast mouse buttons. The README now compares Gnа
+  with mako and dunst honestly, including what they do that it does not.
+
+ -- Josep Bigorra <jjbigorra@gmail.com>  Tue, 01 Dec 2026 10:35:34 +0100
+
 gna (0.4.1-1) unstable; urgency=medium
 
   * Paint each toast with the configured surface, so #:background, #:opacity,
