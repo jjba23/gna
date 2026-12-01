@@ -1,3 +1,9 @@
+gna (0.7.2-1) unstable; urgency=medium
+
+  * A package build's test no longer asserts the path a sound resolves to on the machine it runs on: a development build looks for its own assets/sounds before the system directories, and the test accepts any existing chime.wav.
+
+ -- Josep Bigorra <jjbigorra@gmail.com>  Tue, 01 Dec 2026 17:27:11 +0100
+
 gna (0.7.1-1) unstable; urgency=medium
 
   * `#:sound "~/coin.wav"` now expands the home directory, which is what the manual

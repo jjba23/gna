@@ -16,7 +16,7 @@
 #
 
 Name:           gna
-Version:        0.7.1
+Version:        0.7.2
 Release:        0
 Summary:        Notification daemon and centre in Rust, GTK4 and GNU Guile Scheme
 License:        MIT
@@ -93,6 +93,8 @@ scripts/install.sh --prefix /usr --destdir %{buildroot} --no-build
 %{_datadir}/guile/site/3.0/gna
 
 %changelog
+* Tue Dec 01 2026 Josep Bigorra <jjbigorra@gmail.com> - 0.7.2
+- A package build's test no longer asserts the path a sound resolves to on the machine it runs on: a development build looks for its own assets/sounds before the system directories, and the test accepts any existing chime.wav.
 * Tue Dec 01 2026 Josep Bigorra <jjbigorra@gmail.com> - 0.7.1
 - `#:sound "~/coin.wav"` now expands the home directory, which is what the manual
   has shown since 0.7.0 and what a settings file means by it; a `~` anywhere else
