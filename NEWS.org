@@ -4,6 +4,12 @@
 All notable changes to Gná. Changes are listed per release, and within each
 release under what was added, changed or verified.
 
+** v0.8.1 (2026-12-02)
+
+*** Changed
+
+- Builds against Guix master at ecbebf72; nothing else changed.
+
 ** v0.8.0 (2026-12-01)
 
 *** Added

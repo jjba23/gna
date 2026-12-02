@@ -5,7 +5,7 @@
 
 # Maintainer: Josep Bigorra <jjbigorra@gmail.com>
 pkgname=gna
-pkgver=0.8.0
+pkgver=0.8.1
 pkgrel=1
 pkgdesc="Notification daemon and centre in Rust, GTK4 and GNU Guile Scheme"
 arch=('x86_64' 'aarch64')

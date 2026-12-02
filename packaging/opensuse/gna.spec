@@ -16,7 +16,7 @@
 #
 
 Name:           gna
-Version:        0.8.0
+Version:        0.8.1
 Release:        0
 Summary:        Notification daemon and centre in Rust, GTK4 and GNU Guile Scheme
 License:        MIT
@@ -93,6 +93,8 @@ scripts/install.sh --prefix /usr --destdir %{buildroot} --no-build
 %{_datadir}/guile/site/3.0/gna
 
 %changelog
+* Wed Dec 02 2026 Josep Bigorra <jjbigorra@gmail.com> - 0.8.1
+- Builds against Guix master at ecbebf72; nothing else changed.
 * Tue Dec 01 2026 Josep Bigorra <jjbigorra@gmail.com> - 0.8.0
 - HUDs: the small square card macOS draws when brightness or volume moves, drawn
   by Gna itself with an icon, a level and a name. `gna --hud brightness 40`,

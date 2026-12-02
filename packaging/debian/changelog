@@ -1,3 +1,9 @@
+gna (0.8.1-1) unstable; urgency=medium
+
+  * Builds against Guix master at ecbebf72; nothing else changed.
+
+ -- Josep Bigorra <jjbigorra@gmail.com>  Wed, 02 Dec 2026 14:00:18 +0100
+
 gna (0.8.0-1) unstable; urgency=medium
 
   * HUDs: the small square card macOS draws when brightness or volume moves,
