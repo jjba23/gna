@@ -16,7 +16,7 @@
 #
 
 Name:           gna
-Version:        0.8.1
+Version:        0.9.0
 Release:        0
 Summary:        Notification daemon and centre in Rust, GTK4 and GNU Guile Scheme
 License:        MIT
@@ -93,6 +93,8 @@ scripts/install.sh --prefix /usr --destdir %{buildroot} --no-build
 %{_datadir}/guile/site/3.0/gna
 
 %changelog
+* Sun Dec 13 2026 Josep Bigorra <jjbigorra@gmail.com> - 0.9.0
+- A card is capped at the width the settings ask for -- toasts and the centre are 440 px by default, and nothing a client sends widens one -- the toast countdown bar is off unless #:toast-progress? #t asks for it, and the corner no longer leaves a blurred ghost when a notification changes or leaves.
 * Wed Dec 02 2026 Josep Bigorra <jjbigorra@gmail.com> - 0.8.1
 - Builds against Guix master at ecbebf72; nothing else changed.
 * Tue Dec 01 2026 Josep Bigorra <jjbigorra@gmail.com> - 0.8.0
@@ -132,7 +134,7 @@ scripts/install.sh --prefix /usr --destdir %{buildroot} --no-build
   deciding to ignore, re-time, stick, re-urge or make transient; a control
   interface and CLI (--count, --list, --dnd, --dismiss, --close-all, --restore,
   --reload) in the shape dunstctl and makoctl have; the resident, value and
-  x-dunst-stack-tag hints; and toast mouse buttons. The README now compares Gná
+  x-dunst-stack-tag hints; and toast mouse buttons. The README now compares Gn??
   with mako and dunst honestly, including what they do that it does not.
 * Tue Dec 01 2026 Josep Bigorra <jjbigorra@gmail.com> - 0.4.1
 - Paint each toast with the configured surface, so #:background, #:opacity,

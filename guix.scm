@@ -1,7 +1,7 @@
 ;; gna -- a notification daemon for the desktop
 ;;
 ;; SPDX-License-Identifier: MIT
-;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
+;; Copyright ?? Josep Bigorra <jjbigorra@gmail.com>
 
 (use-modules (guix packages)
              (guix gexp)
@@ -20,7 +20,7 @@
 (define-public gna
   (package
     (name "gna")
-    (version "0.8.1")
+    (version "0.9.0")
     (source
      (local-file %source-dir
                  #:recursive? #t
@@ -68,7 +68,7 @@
     (home-page "https://github.com/jjba23/gna")
     (synopsis "Standalone notification daemon and centre for GTK4 desktops")
     (description
-     "Gná owns the desktop notification service, stores history, groups it
+     "Gn?? owns the desktop notification service, stores history, groups it
 by application, draws transient toasts and opens a notification centre.  It is
 a program with no dependency on a shell or a bar: it reads its own Scheme
 settings with libguile.")

@@ -1,7 +1,7 @@
 # gna -- a notification daemon for the desktop
 #
 # SPDX-License-Identifier: MIT
-# Copyright © Josep Bigorra <jjbigorra@gmail.com>
+# Copyright ?? Josep Bigorra <jjbigorra@gmail.com>
 
 {
   lib,
@@ -15,7 +15,7 @@
 
 rustPlatform.buildRustPackage (finalAttrs: {
   pname = "gna";
-  version = "0.8.1";
+  version = "0.9.0";
 
   src = lib.cleanSourceWith {
     src = ./.;

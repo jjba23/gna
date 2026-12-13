@@ -1,20 +1,20 @@
 # Template file for 'gna'
 #
 # SPDX-License-Identifier: MIT
-# Copyright © Josep Bigorra <jjbigorra@gmail.com>
+# Copyright ?? Josep Bigorra <jjbigorra@gmail.com>
 #
-# Gná is a notification daemon and centre that owns the D-Bus name
+# Gn?? is a notification daemon and centre that owns the D-Bus name
 # org.freedesktop.Notifications.  It needs the session bus, not systemd, so it
 # runs unchanged on Void: start it from the compositor's own startup file, and
 # make sure no other notification daemon (dunst, mako, a desktop shell's own)
-# claims that name before it.  Gná reports the conflict instead of fighting for
+# claims that name before it.  Gn?? reports the conflict instead of fighting for
 # the name.
 #
 # Copy this file to void-packages/srcpkgs/gna/template, then
 # `./xbps-src pkg gna`.  The checksum below is GitHub's immutable tag archive
 # for the version above, which is what `xgensum -i gna` reads.
 pkgname=gna
-version=0.8.1
+version=0.9.0
 revision=1
 build_style=cargo
 hostmakedepends="pkg-config"

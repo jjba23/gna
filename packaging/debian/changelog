@@ -1,3 +1,9 @@
+gna (0.9.0-1) unstable; urgency=medium
+
+  * A card is capped at the width the settings ask for -- toasts and the centre are 440 px by default, and nothing a client sends widens one -- the toast countdown bar is off unless #:toast-progress? #t asks for it, and the corner no longer leaves a blurred ghost when a notification changes or leaves.
+
+ -- Josep Bigorra <jjbigorra@gmail.com>  Sun, 13 Dec 2026 23:02:37 +0100
+
 gna (0.8.1-1) unstable; urgency=medium
 
   * Builds against Guix master at ecbebf72; nothing else changed.
@@ -7,7 +13,7 @@ gna (0.8.1-1) unstable; urgency=medium
 gna (0.8.0-1) unstable; urgency=medium
 
   * HUDs: the small square card macOS draws when brightness or volume moves,
-  drawn by Gná itself with an icon, a level and a name, and gone after a
+  drawn by Gn?? itself with an icon, a level and a name, and gone after a
   configurable timeout. A keybinding asks for one with `gna --hud brightness 40`,
   `gna --hud volume 65 AirPods` or `gna --hud microphone mute`; a script that
   already knows its own numbers calls ShowHud on the control interface. Kinds
@@ -69,7 +75,7 @@ gna (0.5.0-1) unstable; urgency=medium
     a control interface and CLI (--count, --list, --dnd, --dismiss, --close-all,
     --restore, --reload) in the shape dunstctl and makoctl have; the resident,
     value and x-dunst-stack-tag hints; and toast mouse buttons. The README now
-    compares Gná with mako and dunst honestly, including what they do that it
+    compares Gn?? with mako and dunst honestly, including what they do that it
     does not.
 
  -- Josep Bigorra <jjbigorra@gmail.com>  Tue, 01 Dec 2026 10:35:34 +0100
@@ -137,10 +143,10 @@ gna (0.3.1-1) unstable; urgency=medium
 gna (0.3.0-1) unstable; urgency=medium
 
   * Initial packaging.  The package installs the daemon, the (gna config)
-    settings language, the README, the NEWS, the logo and the licence. * Gná
+    settings language, the README, the NEWS, the logo and the licence. * Gn??
     claims org.freedesktop.Notifications but is not declared to conflict with
     another notification daemon: which program owns that name is decided by the
-    session, and Gná reports the conflict instead of taking the name from a
+    session, and Gn?? reports the conflict instead of taking the name from a
     daemon that already answered. * The Debian recipe, the xbps-src template,
     guix.scm and default.nix stage the same tree, so the settings language is
     found beside the binary in every install.

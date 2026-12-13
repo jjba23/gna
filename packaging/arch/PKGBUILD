@@ -1,11 +1,11 @@
 # gna -- a notification daemon and centre for GTK4 desktops
 #
 # SPDX-License-Identifier: MIT
-# Copyright © Josep Bigorra <jjbigorra@gmail.com>
+# Copyright ?? Josep Bigorra <jjbigorra@gmail.com>
 
 # Maintainer: Josep Bigorra <jjbigorra@gmail.com>
 pkgname=gna
-pkgver=0.8.1
+pkgver=0.9.0
 pkgrel=1
 pkgdesc="Notification daemon and centre in Rust, GTK4 and GNU Guile Scheme"
 arch=('x86_64' 'aarch64')
