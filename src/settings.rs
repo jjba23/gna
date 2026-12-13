@@ -38,8 +38,11 @@ pub const DEFAULT_MAX_TOASTS: usize = 5;
 
 /// How wide one toast is, and how wide the centre is, in pixels.  They are the
 /// same by default: a centre and a corner that line up read as one program.
-pub const DEFAULT_TOAST_WIDTH: i32 = 404;
-pub const DEFAULT_PANEL_WIDTH: i32 = 404;
+/// This is a maximum, not a wish: the text wraps inside it, an action name too
+/// long for its button is ellipsized, and nothing a client sends makes a card
+/// wider.
+pub const DEFAULT_TOAST_WIDTH: i32 = 440;
+pub const DEFAULT_PANEL_WIDTH: i32 = 440;
 /// The gap between a surface and the edge of the output.
 pub const DEFAULT_MARGIN: i32 = 8;
 
@@ -122,6 +125,11 @@ pub struct Settings {
     /// How long two identical notifications fold into one, in milliseconds.
     /// Zero keeps every notification its own.
     pub coalesce_window: i64,
+    /// Whether a timed toast draws the thin bar that counts its lifetime down.
+    /// Off unless the file asks: a card that is about to leave is not news the
+    /// corner has to shout, and the bar is one more moving thing in a stack
+    /// that already fades in.
+    pub toast_progress: bool,
     /// The rules a notification is measured against before it is stored, in
     /// the order the file wrote them.
     pub rules: Vec<Rule>,
@@ -160,6 +168,7 @@ impl Default for Settings {
             sound_player: None,
             sound_min_interval: DEFAULT_SOUND_INTERVAL_MS,
             coalesce_window: DEFAULT_COALESCE_MS as i64,
+            toast_progress: false,
             rules: Vec::new(),
             hud: true,
             hud_timeout: DEFAULT_HUD_TIMEOUT_MS,
@@ -312,6 +321,15 @@ impl Settings {
                         settings.coalesce_window = window.clamp(0, MAX_SOUND_INTERVAL_MS);
                     }
                     None => settings.warn(key, "milliseconds", value),
+                },
+                // The countdown bar under a toast is off unless the file asks
+                // for it.  Off is the default, so the switch that turns it on
+                // is a positive one: `#f` already means "unset" here, which is
+                // the same reason `#:no-hud?` and `#:ephemeral?` are spelled
+                // the way they are.
+                "toast-progress?" => match flag(value) {
+                    Some(flag) => settings.toast_progress = flag,
+                    None => settings.warn(key, "#t or #f", value),
                 },
                 // The HUD is the card a brightness or volume key asks for.  It
                 // is on by default, and `#f` already means "unset" here, so the
@@ -487,6 +505,7 @@ impl Settings {
              sound-player: {}\n\
              sound-min-interval: {}\n\
              coalesce-window: {}\n\
+             toast-progress: {}\n\
              hud: {}\n\
              hud-timeout: {}\n\
              hud-size: {}\n\
@@ -532,6 +551,7 @@ impl Settings {
             show(&self.sound_player),
             self.sound_min_interval,
             self.coalesce_window,
+            self.toast_progress,
             self.hud,
             self.hud_timeout,
             self.hud_size,
@@ -961,6 +981,7 @@ mod tests {
         assert_eq!(settings.max_toasts, DEFAULT_MAX_TOASTS);
         assert_eq!(settings.max_history, DEFAULT_MAX_HISTORY);
         assert!(settings.persist);
+        assert!(!settings.toast_progress);
         assert_eq!(settings.position, ToastPosition::TopRight);
         assert!(settings.rules.is_empty());
         assert!(settings.warnings.is_empty());
@@ -1284,6 +1305,50 @@ mod tests {
         assert!(rendered.contains("sound-player: paplay\n"));
         assert!(rendered.contains("sound-min-interval: 3000\n"));
         assert!(rendered.contains("coalesce-window: 500\n"));
+    }
+
+    #[test]
+    fn the_toast_countdown_is_off_unless_the_file_asks_for_it() {
+        // Off is the default, and `#f` already means "unset", so the switch is
+        // a positive one: `#:toast-progress? #t` is the only way to a bar.
+        assert!(!Settings::default().toast_progress);
+        assert!(!Settings::from_alist(&[]).toast_progress);
+
+        let asked =
+            Settings::from_alist(&[("toast-progress?".to_owned(), SchemeValue::Bool(true))]);
+
+        assert!(asked.toast_progress);
+        assert!(asked.warnings.is_empty(), "{:?}", asked.warnings);
+
+        let unusable = Settings::from_alist(&[(
+            "toast-progress?".to_owned(),
+            SchemeValue::Text("yes".to_owned()),
+        )]);
+
+        assert!(
+            !unusable.toast_progress,
+            "an unusable value leaves the default"
+        );
+        assert_eq!(unusable.warnings.len(), 1);
+        assert!(unusable.warnings[0].contains("'toast-progress?'"));
+    }
+
+    #[test]
+    fn print_config_writes_the_toast_countdown() {
+        let on = Settings {
+            toast_progress: true,
+            ..Settings::default()
+        };
+
+        assert!(
+            on.render(Path::new("/tmp/settings.scm"))
+                .contains("toast-progress: true\n")
+        );
+        assert!(
+            Settings::default()
+                .render(Path::new("/tmp/settings.scm"))
+                .contains("toast-progress: false\n")
+        );
     }
 
     #[test]

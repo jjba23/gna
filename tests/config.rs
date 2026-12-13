@@ -56,6 +56,7 @@ fn main() {
  #:do-not-disturb? #t
  #:timeout 4000
  #:max-toasts 2
+ #:toast-progress? #t
  #:max-history 42
  #:ephemeral? #t
  #:position 'bottom-center
@@ -99,6 +100,9 @@ fn main() {
     assert!(full.do_not_disturb);
     assert_eq!(full.timeout, 4000);
     assert_eq!(full.max_toasts, 2);
+    // The countdown bar under a toast is asked for, never guessed: this file
+    // is the only reason one is drawn.
+    assert!(full.toast_progress);
     assert_eq!(full.max_history, 42);
     assert!(!full.persist);
     assert_eq!(full.position, ToastPosition::BottomCenter);
@@ -261,6 +265,7 @@ fn main() {
     assert!(printed.contains("do-not-disturb: true\n"));
     assert!(printed.contains("timeout: 4000\n"));
     assert!(printed.contains("max-toasts: 2\n"));
+    assert!(printed.contains("toast-progress: true\n"));
     assert!(printed.contains("max-history: 42\n"));
     assert!(printed.contains("persist: false\n"));
     assert!(printed.contains("history-file: -\n"));
@@ -294,6 +299,7 @@ fn main() {
     assert!(printed.contains("foreground: #f2f0eb\n"));
     assert!(printed.contains(&format!("timeout: {DEFAULT_TIMEOUT_MS}\n")));
     assert!(printed.contains(&format!("max-toasts: {DEFAULT_MAX_TOASTS}\n")));
+    assert!(printed.contains("toast-progress: false\n"));
     assert!(printed.contains(&format!("max-history: {DEFAULT_MAX_HISTORY}\n")));
     assert!(printed.contains("persist: true\n"));
     assert!(printed.contains("position: top-right\n"));

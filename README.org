@@ -11,7 +11,7 @@ draws the small square HUD a brightness or volume key asks for, and opens a
 notification centre when you ask — and it configures itself with GNU Guile
 Scheme, inside its own process.
 
-[[./badges/license-mit.svg]] [[./badges/version-0.8.0.svg]] [[./badges/rust-1.92+.svg]] [[./badges/gtk-4.18.svg]] [[./badges/guile-3.0.svg]]
+[[./badges/license-mit.svg]] [[./badges/version-0.9.0.svg]] [[./badges/rust-1.92+.svg]] [[./badges/gtk-4.18.svg]] [[./badges/guile-3.0.svg]]
 [[./badges/platform-linux-wayland.svg]]
 
 [[file:assets/gna-demo.gif]]
@@ -153,25 +153,34 @@ can tell you the battery is low, it is not a daemon.  Gná is.
 - *A cap you choose* (=#:max-toasts=), newest nearest the screen edge, oldest
   dropping off as new ones arrive.
 - *Per-notification lifetimes*: the client's own timeout when it sends one, and
-  your configured =#:timeout= when it asks the daemon to decide.  Each timed
-  toast carries a thin bar for the time it has left, and hovering pauses that
-  clock so a long body cannot vanish mid-sentence.  A critical notice that leaves
-  the decision to Gná stays until you dismiss it.
+  your configured =#:timeout= when it asks the daemon to decide.  Hovering
+  pauses a toast's clock so a long body cannot vanish mid-sentence, and
+  =#:toast-progress? #t= adds a thin bar under each timed toast for the time it
+  has left — off unless asked, because a card that is about to leave is not
+  news the corner has to shout.  A critical notice that leaves the decision to
+  Gná stays until you dismiss it.
 - *Click a toast's text to open the centre.*  Read it, pause it, dismiss it, or
   act on it — up to two action buttons are shown right on the toast.  The
   pointer buttons follow the daemons people know: the left button invokes the
   default action (or opens the centre when there is none), the middle button
   dismisses the toast and the right button opens the centre.
+- *As wide as you said, and no wider.*  =#:toast-width= and =#:panel-width= are
+  limits, not hints: the summary and body wrap inside them (breaking a word that
+  has nowhere else to break), an action name too long for its button is
+  ellipsized — the full name stays in a tooltip — and up to four actions are
+  laid out two to a row.  A client that sends a paragraph for a title, or an
+  action called "Open the thing that has an extremely long name indeed", gets a
+  card the size you asked for and not a surface that stretches to fit it.
 - *A client's own progress bar.*  A notification that sends the =value= hint
-  shows it under the card, with the countdown's thinner bar below it when the
-  toast has a lifetime too.
+  shows it under the card, independent of =#:toast-progress?=: that bar says
+  what the application is doing, not how long the toast has left.
 - *A count, not a pile.*  A notification that stands for a burst says =×N= on
   the card, so five identical notices read as one thing that happened five
   times.
 - *Pictures, not just glyphs.*  The icon tile shows the client's =image-data= or
   =image-path= as a picture; a monogram takes over when there is no icon.
-- *Critical notices* (=urgency= 2) are marked with a red stripe and a red lifetime
-  bar so they are recognisable at a glance.
+- *Critical notices* (=urgency= 2) are marked with a red stripe — and a red
+  countdown bar, when the corner is drawing them.
 
 ** The HUD
 
@@ -269,7 +278,7 @@ that are deliberate marked as such.
 | History                         | persistent on disk, full centre        | in-memory ring (=max-history=)          | in-memory ring (=history_length=)         |
 | Search, filters, read state     | yes (the centre)                       | no                                      | no                                        |
 | Do not disturb                  | yes (one switch)                       | modes                                   | pause levels                              |
-| Notification timeouts           | yes, plus a countdown bar              | =default-timeout=, =ignore-timeout=     | timeouts per urgency                      |
+| Notification timeouts           | yes, plus an opt-in countdown bar      | =default-timeout=, =ignore-timeout=     | timeouts per urgency                      |
 | Pause a toast by hovering       | yes                                    | no                                      | no                                        |
 | Pointer bindings                | fixed left / middle / right            | configurable actions (=exec= too)       | configurable actions (=exec= too)         |
 | Run a command per event         | no (control bus instead)               | =exec=, =on-notify=                     | =script=, =always_run_script=             |
@@ -750,6 +759,7 @@ The file imports the language and says what the daemon should look like:
  #:do-not-disturb? #f
  #:timeout 4000
  #:max-toasts 3
+ #:toast-progress? #f          ; #t draws the lifetime bar under a toast
  #:max-history 100
  #:position 'bottom-left
  #:rules (list (gna-rule #:app-name "discord"
@@ -781,11 +791,12 @@ nothing (=;; nothing yet=) is exactly today's defaults.
 | =#:do-not-disturb?=  | =#f=         | The centre starts with do-not-disturb engaged                                |
 | =#:timeout=          | =10000=      | Milliseconds a toast lives when a client sends =-1=; =0= means until dismissed |
 | =#:max-toasts=       | =5=          | Toasts shown at once, clamped to =1=–=64=                                    |
+| =#:toast-progress?=  | =#f=         | =#t= draws the thin lifetime bar under a timed toast (off unless asked)      |
 | =#:max-history=      | =200=        | Notifications kept on disk, clamped to =1=–=1000=                            |
 | =#:ephemeral?=       | =#f=         | Keep history in memory only; =#t= also removes an existing history file       |
 | =#:position=         | ='top-right= | Where the stack sits with =wlr-layer-shell=: =top-right=, =top-left=, =top-center=, =bottom-right=, =bottom-left=, =bottom-center= |
-| =#:toast-width=      | =404=        | Width of one toast in pixels, clamped to =200=–=1600=                         |
-| =#:panel-width=      | =404=        | Width of the centre in pixels, clamped to =240=–=1600=                        |
+| =#:toast-width=      | =440=        | Width of one toast in pixels — a maximum, the text wraps inside it — clamped to =200=–=1600= |
+| =#:panel-width=      | =440=        | Width of the centre in pixels — likewise a maximum — clamped to =240=–=1600=   |
 | =#:margin=           | =8=          | Gap between a surface and the edge of the output, clamped to =0=–=64=        |
 | =#:layer=            | ='overlay=   | Layer-shell layer: ='overlay=, ='top=, ='bottom= or ='background=            |
 | =#:output=           | unset        | Connector name to draw on (="eDP-1"=); unset follows the compositor           |
@@ -808,7 +819,9 @@ The language is forgiving on purpose:
 - =#:ephemeral?= is deliberately a positive switch.  Since =#f= already means
   "unset" here, a =#:persist?= key could never be turned off; instead the file
   says =#:ephemeral? #t= when it wants no history file at all.  =#:no-hud?= is
-  spelled the same way, for the same reason.
+  spelled the same way, for the same reason, and =#:toast-progress?= is spelled
+  the other way round because its default is off: =#t= is the only way to the
+  bar.
 - A value that cannot be used (text where a number belongs, ='middle= for a
   position) is reported on stderr as a warning and the rest of the file still
   applies.  A typo costs you one setting, not your configuration.
@@ -1108,7 +1121,7 @@ override any of them:
 | =.gna-notification-action= | Action buttons; =.primary= is the default action |
 | =.gna-toast-stack=, =.gna-toast= | The corner stack (transparent) and one toast (the surface; also =.critical=) |
 | =.gna-toast-new= | A toast on the rebuild that added it, where the fade-in happens |
-| =.gna-toast-progress=, =.gna-toast-progress-fill= | Lifetime track and its fill |
+| =.gna-toast-progress=, =.gna-toast-progress-fill= | Lifetime track and its fill, only drawn when =#:toast-progress? #t= |
 | =.gna-hud=, =.gna-hud.muted= | The HUD card, and the card whose thing is muted (or a do-not-disturb that is on) |
 | =.gna-hud-icon=, =.gna-hud-monogram=, =.gna-hud-value=, =.gna-hud-bar=, =.gna-hud-bar-fill=, =.gna-hud-label=, =.gna-hud-detail=, =.gna-hud-new= | The HUD's picture, number, level and names, and the fade a card that was away arrives with |
 | =.gna-progress=, =.gna-progress-fill= | The client's own =value= progress bar |
@@ -1166,12 +1179,13 @@ font-size: 10pt
 do-not-disturb: false
 timeout: 4000
 max-toasts: 3
+toast-progress: false
 max-history: 100
 persist: true
 history-file: /home/you/.local/state/gna/history.ini
 position: bottom-left
-toast-width: 404
-panel-width: 404
+toast-width: 440
+panel-width: 440
 margin: 8
 layer: overlay
 output: -

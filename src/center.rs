@@ -13,8 +13,9 @@
 //! Two pieces of state belong to the centre rather than the service.  A
 //! notification is *unread* until the centre closes, which is what the dot and
 //! the header count report.  A toast *pauses* while the pointer is over it —
-//! reading a notification should never race its timer — and a thin progress bar
-//! at its foot shows how much of the lifetime is left.
+//! reading a notification should never race its timer — and, when the settings
+//! ask for one, a thin progress bar at its foot shows how much of the lifetime
+//! is left.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -34,7 +35,7 @@ use crate::Style;
 use crate::format;
 use crate::hud;
 use crate::notifications::{
-    Notification, NotificationEvent, NotificationEventSubscription, NotificationService,
+    Action, Notification, NotificationEvent, NotificationEventSubscription, NotificationService,
 };
 use crate::settings::Settings;
 use crate::settings::{DEFAULT_MARGIN, DEFAULT_PANEL_WIDTH, DEFAULT_TOAST_WIDTH};
@@ -355,6 +356,18 @@ impl ToastQueue {
     }
 }
 
+/// The order the corner draws a queue in: the newest notice sits nearest the
+/// screen's edge, so a stack anchored to the bottom is drawn back to front.  A
+/// rebuild leans on this: the cards that stay keep their relative order, which
+/// is what lets the ones already in place be left exactly where they are.
+fn toast_order(ids: &[u32], position: ToastPosition) -> Vec<u32> {
+    if position.is_top() {
+        ids.to_vec()
+    } else {
+        ids.iter().rev().copied().collect()
+    }
+}
+
 /// The shell's notification centre and toast stack.
 #[derive(Clone)]
 pub struct NotificationCenter {
@@ -376,10 +389,14 @@ struct State {
     toasts: ToastQueue,
     timers: HashMap<u32, ToastTimer>,
     progress: HashMap<u32, LifetimeBar>,
-    /// The toasts the corner drew on the last rebuild: one that was not there
-    /// before is the only one that fades in, so the stack does not blink as a
-    /// whole whenever a notice arrives or expires.
-    drawn: HashSet<u32>,
+    /// The cards the corner is drawing, and the notification each one was
+    /// built from.  A card whose notification has not changed is kept as it
+    /// is, which is what keeps the stack from blinking and the surface from
+    /// resizing for nothing.
+    drawn: HashMap<u32, DrawnToast>,
+    /// Whether a timed toast draws the bar that counts its lifetime down.  Off
+    /// unless the settings ask for it.
+    toast_progress: bool,
     collapsed: HashSet<String>,
     filter: Option<String>,
     query: String,
@@ -450,6 +467,18 @@ impl ToastTimer {
 
         (self.remaining_now() as f64 / self.total_ms as f64).clamp(0.0, 1.0)
     }
+}
+
+/// One card the corner is drawing, with what it was built from.  A rebuild
+/// compares the notification and the countdown it carries, so a card that
+/// still says the same thing is left alone: remaking it would restart its
+/// fade, drop the countdown the pointer is holding still, and resize the
+/// surface a compositor blurs for no reason.
+struct DrawnToast {
+    notification: Notification,
+    /// Whether the card carries the lifetime bar the settings ask for.
+    bar: bool,
+    card: gtk::Widget,
 }
 
 impl NotificationCenter {
@@ -569,7 +598,8 @@ impl NotificationCenter {
             toasts: ToastQueue::default(),
             timers: HashMap::new(),
             progress: HashMap::new(),
-            drawn: HashSet::new(),
+            drawn: HashMap::new(),
+            toast_progress: settings.toast_progress,
             collapsed: HashSet::new(),
             filter: None,
             query: String::new(),
@@ -733,7 +763,7 @@ impl NotificationCenter {
     pub fn apply_settings(&self, settings: &Settings) {
         self.install_style(&settings.style);
 
-        let dropped = {
+        let (dropped, countdown_changed) = {
             let mut state = self.inner.borrow_mut();
 
             state.position = settings.position;
@@ -745,7 +775,14 @@ impl NotificationCenter {
             state.sound_player = settings.sound_player.clone();
             state.sound_interval = Duration::from_millis(settings.sound_min_interval.max(0) as u64);
 
-            state.toasts.set_limit(settings.max_toasts)
+            let countdown_changed = state.toast_progress != settings.toast_progress;
+
+            state.toast_progress = settings.toast_progress;
+
+            (
+                state.toasts.set_limit(settings.max_toasts),
+                countdown_changed,
+            )
         };
 
         let mut transients = Vec::new();
@@ -781,6 +818,27 @@ impl NotificationCenter {
 
         self.apply_surfaces(&settings.style);
         self.rebuild_toasts();
+
+        // Turning the countdown on or off changes how a toast's clock runs: a
+        // bar needs a tick to move, and a toast without one only needs to know
+        // when it is over.  The clocks that are running get a source of the
+        // right shape; a toast the pointer is holding still keeps the time it
+        // has left and is picked up when the pointer leaves.
+        if countdown_changed {
+            let running: Vec<u32> = self
+                .inner
+                .borrow()
+                .timers
+                .iter()
+                .filter(|(_, timer)| timer.started.is_some())
+                .map(|(id, _)| *id)
+                .collect();
+
+            for id in running {
+                self.pause_timer(id);
+                self.resume_timer(id);
+            }
+        }
 
         let state = self.inner.borrow();
 
@@ -1463,6 +1521,22 @@ impl NotificationCenter {
         let summary = gtk::Label::new(None);
         let close = close_button();
         let footer = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        // The width a card is allowed to be is the width the settings asked
+        // for, taken off its padding and border: everything inside the card
+        // wraps or ellipsizes to fit it.  A card is a surface, and a surface
+        // that grows to fit whatever a client sent is the one that ends up
+        // wider than the screen.
+        let inner_width = {
+            let state = self.inner.borrow();
+
+            let width = if toast {
+                state.toast_width
+            } else {
+                state.panel_width
+            };
+
+            width - if toast { 2 * 14 + 2 } else { 2 * 13 + 2 }
+        };
         let has_default = notification
             .actions
             .iter()
@@ -1507,6 +1581,10 @@ impl NotificationCenter {
             app.add_css_class("gna-card-app");
             app.set_xalign(0.0);
             app.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            // The badge is one line and never wraps, so it is capped where the
+            // text labels wrap: a client whose name is a paragraph does not get
+            // to widen the card.
+            app.set_max_width_chars(chars_for(&app, inner_width));
             text.append(&app);
         }
 
@@ -1578,31 +1656,51 @@ impl NotificationCenter {
         }
 
         let limit = if toast { 2 } else { 4 };
-        let mut shown = 0;
+        let actions: Vec<&Action> = notification
+            .actions
+            .iter()
+            .filter(|action| !action.label.is_empty())
+            .take(limit)
+            .collect();
+        // Two actions to a row: a card is exactly as wide as the settings say,
+        // so four names on one line would each be cut down to a letter.  Two
+        // rows of two are read where one row of four is guessed at.
+        let per_row = 2;
+        // The centre's footer also carries the unread dot and the time, so a
+        // little of the width is theirs.
+        let reserved = if toast { 12 } else { 80 };
+        let in_row = actions.len().min(per_row).max(1) as i32;
+        let share = ((inner_width - reserved) / in_row).max(56);
+        let rows = gtk::Box::new(gtk::Orientation::Vertical, 6);
 
-        for action in &notification.actions {
-            if shown >= limit || action.label.is_empty() {
-                continue;
-            }
+        for chunk in actions.chunks(per_row) {
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
 
-            let button = gtk::Button::with_label(&action.label);
-            let action_id = action.id.clone();
-            let action_center = self.inner.clone();
+            for action in chunk {
+                let button = action_button(&action.label, share);
+                let action_id = action.id.clone();
+                let action_center = self.inner.clone();
 
-            button.add_css_class("gna-notification-action");
+                button.add_css_class("gna-notification-action");
 
-            if action.id == "default" {
-                button.add_css_class("primary");
-            }
-
-            button.connect_clicked(move |_| {
-                NotificationCenter {
-                    inner: action_center.clone(),
+                if action.id == "default" {
+                    button.add_css_class("primary");
                 }
-                .invoke(id, Some(&action_id), toast);
-            });
-            footer.append(&button);
-            shown += 1;
+
+                button.connect_clicked(move |_| {
+                    NotificationCenter {
+                        inner: action_center.clone(),
+                    }
+                    .invoke(id, Some(&action_id), toast);
+                });
+                row.append(&button);
+            }
+
+            rows.append(&row);
+        }
+
+        if rows.first_child().is_some() {
+            footer.append(&rows);
         }
 
         if footer.first_child().is_some() {
@@ -1612,16 +1710,6 @@ impl NotificationCenter {
         // A client that sends the `value` hint is telling the user how far a
         // job has got; the countdown bar, when there is one, stays below it.
         if let Some(value) = notification.progress {
-            let inner_width = {
-                let state = self.inner.borrow();
-
-                if toast {
-                    state.toast_width
-                } else {
-                    state.panel_width
-                }
-            } - if toast { 2 * 14 + 2 } else { 2 * 13 + 2 };
-
             card.append(&progress_meter(value, inner_width));
         }
 
@@ -1752,8 +1840,15 @@ impl NotificationCenter {
         }
     }
 
+    /// Bring the corner in line with the queue, card by card.
+    ///
+    /// A stack is not a picture of the queue, it is the queue: a card that is
+    /// gone leaves, a card that arrived is built, and a card whose
+    /// notification has not changed is left exactly as it is.  Remaking the
+    /// whole stack for every arrival and expiry was what made the corner blink
+    /// and what left a compositor blurring the surface the size it used to be.
     fn rebuild_toasts(&self) {
-        let (queue, stack, window, position, timers, drawn, width) = {
+        let (queue, stack, window, position, timers, drawn, width, countdown) = {
             let mut state = self.inner.borrow_mut();
             let drawn = std::mem::take(&mut state.drawn);
 
@@ -1769,6 +1864,7 @@ impl NotificationCenter {
                     .collect::<HashMap<u32, f64>>(),
                 drawn,
                 state.toast_width,
+                state.toast_progress,
             )
         };
         let snapshot = self.inner.borrow().service.snapshot();
@@ -1787,48 +1883,130 @@ impl NotificationCenter {
             self.cancel_timer(id);
         }
 
-        while let Some(child) = stack.first_child() {
-            stack.remove(&child);
-        }
-
-        self.inner.borrow_mut().progress.clear();
-
         // The newest notice is the one nearest the screen's edge, so a stack
         // anchored to the bottom is drawn in the other order.
-        let ordered: Vec<u32> = if position.is_top() {
-            ids.clone()
-        } else {
-            ids.iter().rev().copied().collect()
-        };
+        let ordered = toast_order(&ids, position);
 
-        for id in &ordered {
-            let Some(notification) = snapshot.iter().find(|notification| notification.id == *id)
-            else {
+        // The cards the stack should hold, in drawing order.  A card whose
+        // notification and countdown are the ones it already shows is reused,
+        // not rebuilt.
+        let mut wanted: Vec<(u32, gtk::Widget)> = Vec::new();
+        let mut kept: HashSet<u32> = HashSet::new();
+
+        for id in ordered {
+            let Some(notification) = snapshot.iter().find(|notice| notice.id == id) else {
                 continue;
             };
-            let bar = timers
-                .get(id)
-                .map(|fraction| lifetime_bar(*fraction, width - 2 * 14 - 2));
+            let carries_bar = countdown && timers.contains_key(&id);
 
-            if let Some(bar) = &bar {
-                self.inner.borrow_mut().progress.insert(*id, bar.clone());
+            if let Some(existing) = drawn.get(&id)
+                && existing.notification == *notification
+                && existing.bar == carries_bar
+            {
+                wanted.push((id, existing.card.clone()));
+                kept.insert(id);
+
+                continue;
             }
 
+            let bar = carries_bar.then(|| lifetime_bar(timers[&id], width - 2 * 14 - 2));
             let card = self.build_card(notification, true, bar.as_ref());
 
-            // Only a notice that was not in the corner before fades in: the
-            // stack is rebuilt as a whole on every change, and animating all
-            // of it made the toasts that stayed put blink each time one
-            // arrived or went.
-            if !drawn.contains(id) {
+            match bar {
+                Some(bar) => {
+                    self.inner.borrow_mut().progress.insert(id, bar);
+                }
+                None => {
+                    self.inner.borrow_mut().progress.remove(&id);
+                }
+            }
+
+            // Only a notice that was not in the corner before fades in.
+            if !drawn.contains_key(&id) {
                 card.add_css_class("gna-toast-new");
             }
 
-            stack.append(&card);
+            wanted.push((id, card.upcast()));
         }
 
-        self.inner.borrow_mut().drawn = known;
+        // Everything the corner drew that is not being kept leaves the stack:
+        // a notice that is gone, and a card that changed and was rebuilt above.
+        // The cards that stay are not touched at all, so a fade in progress
+        // keeps going and a paused countdown stays paused.
+        for (id, drawn) in &drawn {
+            if !kept.contains(id) {
+                stack.remove(&drawn.card);
+            }
+        }
+
+        // Then every wanted card is put in its place.  A card already where it
+        // belongs is not moved: `insert_child_after` with no sibling is the
+        // head of the stack, which is where the newest notice of a top-anchored
+        // corner sits.
+        let mut previous: Option<gtk::Widget> = None;
+
+        for (_, card) in &wanted {
+            let in_place = match &previous {
+                None => stack.first_child().as_ref() == Some(card),
+                Some(previous) => previous.next_sibling().as_ref() == Some(card),
+            };
+
+            if !in_place {
+                if card.parent().is_some() {
+                    stack.reorder_child_after(card, previous.as_ref());
+                } else {
+                    stack.insert_child_after(card, previous.as_ref());
+                }
+            }
+
+            previous = Some(card.clone());
+        }
+
+        let drawn: HashMap<u32, DrawnToast> = wanted
+            .into_iter()
+            .filter_map(|(id, card)| {
+                let notification = snapshot.iter().find(|notice| notice.id == id)?;
+
+                Some((
+                    id,
+                    DrawnToast {
+                        notification: notification.clone(),
+                        bar: countdown && timers.contains_key(&id),
+                        card,
+                    },
+                ))
+            })
+            .collect();
+
+        self.inner.borrow_mut().drawn = drawn;
+        self.fit_toasts();
         window.set_visible(!ids.is_empty());
+    }
+
+    /// Ask the corner for exactly the height its cards need.
+    ///
+    /// The layer surface is what a compositor blurs, and a toplevel keeps the
+    /// size it was last given: a surface that once held three toasts stays
+    /// three cards tall, so the one card left sits in a blurred rectangle
+    /// twice its size.  Measuring the stack and asking for that height is what
+    /// keeps the box the cards and nothing else.
+    fn fit_toasts(&self) {
+        let (window, stack, width) = {
+            let state = self.inner.borrow();
+
+            (
+                state.toast_window.clone(),
+                state.toast_stack.clone(),
+                state.toast_width,
+            )
+        };
+        // A stack with no cards in it has nothing to measure; it is about to be
+        // hidden, and the next rebuild fits it again.
+        let (_, natural, _, _) = stack.measure(gtk::Orientation::Vertical, width);
+
+        if natural > 0 {
+            window.set_default_size(width, natural);
+        }
     }
 
     fn clear_toasts(&self) {
@@ -1877,7 +2055,7 @@ impl NotificationCenter {
     }
 
     fn resume_timer(&self, id: u32) {
-        let paused_remaining = {
+        let (paused_remaining, countdown) = {
             let state = self.inner.borrow();
 
             match state.timers.get(&id) {
@@ -1885,7 +2063,7 @@ impl NotificationCenter {
                 // Already running: a leave can arrive after a rebuild without a
                 // matching pause.
                 Some(timer) if timer.started.is_some() => return,
-                Some(timer) => timer.remaining_ms,
+                Some(timer) => (timer.remaining_ms, state.toast_progress),
             }
         };
 
@@ -1897,13 +2075,27 @@ impl NotificationCenter {
         }
 
         let weak = Rc::downgrade(&self.inner);
-        let source = glib::timeout_add_local(TOAST_TICK, move || {
-            let Some(inner) = weak.upgrade() else {
-                return glib::ControlFlow::Break;
-            };
+        // A countdown bar has to be moved, so it needs a tick; a toast without
+        // one only has to be taken away when its time is up, so it gets a
+        // single source instead of ten wake-ups a second for its whole life.
+        let source = if countdown {
+            glib::timeout_add_local(TOAST_TICK, move || {
+                let Some(inner) = weak.upgrade() else {
+                    return glib::ControlFlow::Break;
+                };
 
-            NotificationCenter { inner }.tick(id)
-        });
+                NotificationCenter { inner }.tick(id)
+            })
+        } else {
+            glib::timeout_add_local_once(
+                Duration::from_millis(paused_remaining as u64),
+                move || {
+                    if let Some(inner) = weak.upgrade() {
+                        NotificationCenter { inner }.expire_timer(id);
+                    }
+                },
+            )
+        };
 
         match self.inner.borrow_mut().timers.get_mut(&id) {
             Some(timer) => {
@@ -1960,11 +2152,16 @@ impl NotificationCenter {
             return glib::ControlFlow::Continue;
         }
 
+        self.expire_timer(id);
+
+        glib::ControlFlow::Break
+    }
+
+    /// The clock ran out: forget it and take the card away.
+    fn expire_timer(&self, id: u32) {
         self.inner.borrow_mut().timers.remove(&id);
         self.inner.borrow_mut().progress.remove(&id);
         self.expire_toast(id);
-
-        glib::ControlFlow::Break
     }
 
     fn expire_toast(&self, id: u32) {
@@ -2084,6 +2281,49 @@ fn close_button() -> gtk::Button {
     button.set_tooltip_text(Some("Dismiss"));
 
     button
+}
+
+/// An action's button, capped at the width the card can give it.
+///
+/// Action names are text a client sends, and a plain label makes its button as
+/// wide as the text: one "Open the thing that has an extremely long name" was
+/// enough to stretch the whole corner past the width the settings asked for.
+/// The label is ellipsized and capped instead, and the full name stays in the
+/// tooltip, so nothing is lost by fitting.  The card itself wraps, so a long
+/// name that is allowed to wrap is not what this is about: a button is one line
+/// by design.
+fn action_button(text: &str, pixels: i32) -> gtk::Button {
+    let label = gtk::Label::new(Some(text));
+    let button = gtk::Button::new();
+
+    label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    label.set_max_width_chars(chars_for(&label, pixels));
+    button.set_child(Some(&label));
+    button.set_tooltip_text(Some(text));
+    button.set_valign(gtk::Align::Center);
+
+    button
+}
+
+/// How many characters of `label`'s own font fit in `pixels`.
+///
+/// GTK caps a label's natural width in characters, not in pixels, and a
+/// settings file can change the font and its size, so the count is measured
+/// from the label's Pango context rather than guessed from a constant.  A digit
+/// is a fair stand-in for the average glyph, and on the wide side of one.
+fn chars_for(label: &gtk::Label, pixels: i32) -> i32 {
+    let context = label.pango_context();
+    let metrics = context.metrics(None, None);
+    let digit = metrics.approximate_digit_width() / gtk::pango::SCALE;
+
+    chars_in(pixels, digit)
+}
+
+/// The arithmetic behind [`chars_for`], on its own so it can be tested without
+/// a display: never fewer than a few characters (a cap of one letter is an icon,
+/// not a button) and never a width that a label would round back up.
+fn chars_in(pixels: i32, glyph: i32) -> i32 {
+    (pixels / glyph.max(1)).clamp(4, 200)
 }
 
 /// The application's picture in a rounded tile: the inline image if the client
@@ -2469,6 +2709,36 @@ mod tests {
         assert_eq!(queue.ids(), [2]);
         assert!(queue.remove(2));
         assert!(!queue.remove(2));
+    }
+
+    #[test]
+    fn the_newest_toast_is_the_one_nearest_the_edge() {
+        // The queue is newest first.  A corner at the top draws it as it is, so
+        // the newest card is the topmost; one at the bottom draws it back to
+        // front, so the newest card is the lowest.  Either way the cards that
+        // survive an arrival keep their relative order, which is what lets a
+        // rebuild leave them alone.
+        assert_eq!(toast_order(&[3, 2, 1], ToastPosition::TopRight), [3, 2, 1]);
+        assert_eq!(
+            toast_order(&[3, 2, 1], ToastPosition::BottomLeft),
+            [1, 2, 3]
+        );
+        assert_eq!(toast_order(&[3, 2], ToastPosition::TopCenter), [3, 2]);
+        assert!(toast_order(&[], ToastPosition::BottomCenter).is_empty());
+    }
+
+    #[test]
+    fn a_width_is_turned_into_a_character_cap() {
+        // 180 px of a font whose glyphs are 9 px is twenty characters, and a
+        // narrower font fits more of them.
+        assert_eq!(chars_in(180, 9), 20);
+        assert_eq!(chars_in(180, 6), 30);
+        // A cap below a handful of letters is not a button, and a glyph that
+        // measured as nothing must not divide by zero.
+        assert_eq!(chars_in(10, 9), 4);
+        assert_eq!(chars_in(90, 0), 90);
+        // A very wide card still gets a finite cap.
+        assert_eq!(chars_in(100_000, 8), 200);
     }
 
     #[test]

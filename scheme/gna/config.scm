@@ -134,6 +134,10 @@
                (do-not-disturb? #f)
                (timeout #f)
                (max-toasts #f)
+               ;; The thin bar under a timed toast that counts its lifetime
+               ;; down.  Off unless asked for: `#:toast-progress? #t` is the
+               ;; only way to one.
+               (toast-progress? #f)
                ;; How much history the centre keeps, and whether it survives a
                ;; restart in $XDG_STATE_HOME/gna/history.ini.  Persistence is
                ;; on by default; `#:ephemeral? #t` keeps the history in memory
@@ -172,6 +176,7 @@
               (cons 'do-not-disturb? do-not-disturb?)
               (cons 'timeout timeout)
               (cons 'max-toasts max-toasts)
+              (cons 'toast-progress? toast-progress?)
               (cons 'max-history max-history)
               (cons 'ephemeral? ephemeral?)
               (cons 'position position)

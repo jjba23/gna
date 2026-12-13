@@ -4,6 +4,43 @@
 All notable changes to Gná. Changes are listed per release, and within each
 release under what was added, changed or verified.
 
+** v0.9.0 (2026-12-13)
+
+*** Changed
+
+- *A card is exactly as wide as the settings said, and no wider.*  =#:toast-width=
+  and =#:panel-width= are now limits rather than requests: the summary and the
+  body wrap inside them, a word with no space to break at is broken, an action
+  name too long for its button is ellipsized (the full name stays in the
+  tooltip) and up to four actions are laid out two to a row instead of one long
+  line.  A client sending one long action name used to stretch a toast past the
+  width the settings asked for — 404 px became 639 px — and the surface stayed
+  that wide for every notice after it; the corner now cannot be widened by
+  anything a client sends.
+
+- *Both are a little wider by default.*  A toast and the centre are 440 pixels
+  rather than 404: since the width is a limit the text wraps inside, the wider
+  card fits a sentence in fewer lines without becoming a window.
+
+- *The toast countdown bar is off unless you ask for it.*  A timed toast used to
+  carry a thin bar that ran down as its clock did; the corner now draws one only
+  for a settings file that says =#:toast-progress? #t=.  The lifetime is
+  unchanged — the bar was a report, not the clock — and a toast without a bar
+  also stops waking the process ten times a second: it arms a single source for
+  the time it has left instead of ticking one out.  The client's own =value=
+  progress bar is untouched: that one says what the application is doing.
+
+*** Fixed
+
+- *The corner no longer leaves a blurred ghost of a notification that changed or
+  left.*  A stack that once held three toasts kept a layer surface three cards
+  tall, so a compositor that blurs the surface blurred a rectangle far bigger
+  than the card in it.  The corner now measures its stack and asks for exactly
+  that height on every change, and a rebuild reconciles the cards instead of
+  tearing the whole stack down: a card whose notification and countdown have not
+  changed is left alone, so a fade in progress keeps going, a paused countdown
+  stays paused, and the ones that are gone really leave.
+
 ** v0.8.1 (2026-12-02)
 
 *** Changed
